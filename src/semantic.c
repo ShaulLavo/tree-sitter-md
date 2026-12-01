@@ -30,7 +30,7 @@ typedef struct {
   Footnotes *root_footnotes;
   cmark_reference_map *defs;
   bool lone_surrogates;
-  TSNode task_owner, task_prefix;
+  GfmTaskItem task;
 } Semantic;
 
 static void put(Semantic *s, const char *text) { cmark_strbuf_puts(&s->json, text); }
@@ -540,7 +540,7 @@ static void paragraph_part(Semantic *s, Leaf *l, uint32_t a, uint32_t limit, boo
   cmark_node_free(root);
 }
 static void paragraph(Semantic *s, TSNode n, bool *first) {
-  TSNode prefix = (!s->d->gfm && ts_node_eq(n, s->task_owner)) ? s->task_prefix : (TSNode){0};
+  GfmTaskItem prefix = (!s->d->gfm && ts_node_eq(n, s->task.owner)) ? s->task : (GfmTaskItem){0};
   leaf_build_with_task(s->d, n, PARAGRAPH, prefix); Leaf *l = &s->d->leaf; uint32_t from = 0;
   from = leaf_byte(l, s->skip_until, 0, l->n);
   for (uint32_t i = 0; i < s->footnotes->count; i++) {
@@ -1069,10 +1069,7 @@ static bool leaf_definitions(Semantic *s, TSNode node, Leaf *leaf) {
   return definitions;
 }
 static bool empty_inline_block(Semantic *s, TSNode node, int kind) {
-  TSNode prefix = (!s->d->gfm && kind == PARAGRAPH && ts_node_eq(node, s->task_owner))
-                      ? s->task_prefix
-                      : (TSNode){0};
-  leaf_build_with_task(s->d, node, kind, prefix);
+  leaf_build(s->d, node, kind);
   Leaf *leaf = &s->d->leaf;
   if (kind == PARAGRAPH && leaf_definitions(s, node, leaf)) return false;
   uint32_t budget = s->defs->ref_size;
@@ -1082,7 +1079,7 @@ static bool empty_inline_block(Semantic *s, TSNode node, int kind) {
   return empty;
 }
 static bool empty_task(Semantic *s, TSNode node) {
-  TSNode task = gfm_task_marker(s->d, node);
+  TSNode task = gfm_task_item(s->d, node).task;
   if (ts_node_is_null(task)) return true;
   if (!s->d->gfm) return false;
   leaf_single(s->d, start(task), end(task));
@@ -1101,24 +1098,12 @@ static bool empty_trailing_block(Semantic *s, TSNode node) {
   if (id == ids->paragraph) return empty_inline_block(s, node, PARAGRAPH);
   if (id != ids->block_quote && id != ids->list && id != ids->list_item) return false;
   if (id == ids->list_item && !empty_task(s, node)) return false;
-  TSNode prev_owner = s->task_owner, prev_prefix = s->task_prefix;
-  if (id == ids->list_item && !d->gfm) {
-    TSNode task = gfm_task_marker(d, node);
-    s->task_owner = gfm_task_content_paragraph(d, task);
-    s->task_prefix = task;
-  } else {
-    s->task_owner = (TSNode){0};
-    s->task_prefix = (TSNode){0};
-  }
-  bool empty = true;
   for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
     TSNode child = ts_node_named_child(node, i);
     if (!block_kind(d, child) && !is(child, ids->list_item)) continue;
-    if (!empty_trailing_block(s, child)) { empty = false; break; }
+    if (!empty_trailing_block(s, child)) return false;
   }
-  s->task_owner = prev_owner;
-  s->task_prefix = prev_prefix;
-  return empty;
+  return true;
 }
 static bool suppress_empty_block(Semantic *s, TSNode node) {
   if (!s->open || !empty_trailing_block(s, node)) return false;
@@ -1178,7 +1163,7 @@ static Spread collect_spread(Semantic *s, TSNode node, uint32_t depth) {
   bool item = is(node, d->ids.list_item);
   if (!quote && !list && !item) return (Spread){content_end(d, node), false};
   if (quote) depth++;
-  TSNode task = item ? gfm_task_marker(d, node) : (TSNode){0};
+  TSNode task = item ? gfm_task_item(d, node).task : (TSNode){0};
   uint32_t previous = ts_node_is_null(task) ? 0 : end(task), tail = 0;
   bool found = !ts_node_is_null(task), child_found = false;
   Spread result = {0};
@@ -1212,22 +1197,19 @@ static void item(Semantic *s, TSNode n) {
   Document *d = s->d; begin(s, "listItem", start(n), content_end(d, n));
   put(s, container_spread(s, n) ? ",\"spread\":true" : ",\"spread\":false");
   put(s, ",\"checked\":");
-  TSNode task = gfm_task_marker(d, n);
-  TSNode owner = gfm_task_content_paragraph(d, task);
-  bool has_content = !ts_node_is_null(owner);
-  if (d->gfm && has_content && is(task, d->ids.task_checked)) put(s, "true");
-  else if (d->gfm && has_content && is(task, d->ids.task_unchecked)) put(s, "false");
+  GfmTaskItem info = gfm_task_item(d, n);
+  bool has_content = !ts_node_is_null(info.owner);
+  if (d->gfm && has_content && is(info.task, d->ids.task_checked)) put(s, "true");
+  else if (d->gfm && has_content && is(info.task, d->ids.task_unchecked)) put(s, "false");
   else put(s, "null");
   child_array(s, "children"); bool first = true;
-  if (!has_content && !ts_node_is_null(task)) {
-    leaf_single(d, start(task), end(task)); paragraph_part(s, &d->leaf, 0, d->leaf.n, &first);
+  if (!has_content && !ts_node_is_null(info.task)) {
+    leaf_single(d, start(info.task), end(info.task)); paragraph_part(s, &d->leaf, 0, d->leaf.n, &first);
   }
-  TSNode prev_owner = s->task_owner, prev_prefix = s->task_prefix;
-  s->task_owner = owner;
-  s->task_prefix = task;
+  GfmTaskItem prev_task = s->task;
+  s->task = info;
   block_children(s, n, &first); child_array_end(s);
-  s->task_owner = prev_owner;
-  s->task_prefix = prev_prefix;
+  s->task = prev_task;
 }
 static void list(Semantic *s, TSNode n) {
   Document *d = s->d; TSNode marker = ts_node_named_child(ts_node_named_child(n, 0), 0);

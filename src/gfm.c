@@ -103,37 +103,43 @@ static bool is_list_marker(Document *d, TSNode n) {
   return false;
 }
 
-TSNode gfm_task_marker(Document *d, TSNode item) {
+GfmTaskItem gfm_task_item(Document *d, TSNode item) {
+  GfmTaskItem info = {0};
+  if (!is(item, d->ids.list_item))
+    return info;
   TSTreeCursor c = ts_tree_cursor_new(item);
-  TSNode result = {0};
   if (!ts_tree_cursor_goto_first_child(&c)) {
     ts_tree_cursor_delete(&c);
-    return result;
+    return info;
   }
   do {
     TSNode ch = ts_tree_cursor_current_node(&c);
     if (!ts_node_is_named(ch))
       continue;
     if (is(ch, d->ids.task_checked) || is(ch, d->ids.task_unchecked)) {
-      result = ch;
+      info.task = ch;
       break;
     }
     if (!is(ch, d->ids.block_continuation) && !is_list_marker(d, ch))
       break;
   } while (ts_tree_cursor_goto_next_sibling(&c));
+  if (ts_node_is_null(info.task)) {
+    ts_tree_cursor_delete(&c);
+    return info;
+  }
+  while (ts_tree_cursor_goto_next_sibling(&c)) {
+    TSNode next = ts_tree_cursor_current_node(&c);
+    if (!ts_node_is_named(next))
+      continue;
+    if (is(next, d->ids.block_continuation)) {
+      info.cont_start = start(next);
+      info.cont_end = end(next);
+      continue;
+    }
+    if (is(next, d->ids.paragraph) && !gfm_blank_between(d, end(info.task), start(next)))
+      info.owner = next;
+    break;
+  }
   ts_tree_cursor_delete(&c);
-  return result;
-}
-
-TSNode gfm_task_content_paragraph(Document *d, TSNode task) {
-  if (ts_node_is_null(task))
-    return (TSNode){0};
-  TSNode next = ts_node_next_named_sibling(task);
-  while (!ts_node_is_null(next) && is(next, d->ids.block_continuation))
-    next = ts_node_next_named_sibling(next);
-  if (!is(next, d->ids.paragraph))
-    return (TSNode){0};
-  if (gfm_blank_between(d, end(task), start(next)))
-    return (TSNode){0};
-  return next;
+  return info;
 }

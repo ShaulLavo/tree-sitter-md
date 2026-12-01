@@ -66,65 +66,74 @@ function textValues(node: unknown): string {
     .join('')
 }
 
+function slicesOfKind(raw: Uint32Array, source: string, kind: number): string[] {
+  const out: string[] = []
+  for (let i = 0; i < raw.length; i += 4) {
+    if (raw[i + 2] === kind) out.push(source.slice(raw[i], raw[i + 1]))
+  }
+  return out
+}
+
+function assertPipeTableDegradation(source: string): void {
+  const gfmDoc = new MarkdownDocument({ gfm: true })
+  const cmDoc = new MarkdownDocument({ gfm: false })
+  try {
+    gfmDoc.setText(source)
+    cmDoc.setText(source)
+    const gfm = readAll(gfmDoc, source)
+    const cm = readAll(cmDoc, source)
+
+    assert.equal(gfm.records.filter((r) => r.kind === Kind.Table).length, 1)
+    assert.equal(gfm.records.filter((r) => r.kind === Kind.TableDelimiterRow).length, 1)
+    // Root section + pipe_table fold under GFM; only root section fold when GFM is disabled.
+    assert.equal(gfm.folds.length, 2)
+    assert.deepEqual(
+      gfm.semantics.root.children.map((c) => c.type),
+      ['table'],
+    )
+
+    assert.equal(cm.records.filter((r) => r.kind === Kind.Table).length, 0)
+    assert.equal(cm.records.filter((r) => r.kind === Kind.TableDelimiterRow).length, 0)
+    assert.equal(cm.folds.length, 1)
+    assert.equal(cm.records.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    assert.deepEqual(
+      cm.semantics.root.children.map((c) => c.type),
+      ['paragraph'],
+    )
+    assert.deepEqual(cm.open.root, cm.semantics.root)
+    assert.deepEqual(cm.ended.root, cm.semantics.root)
+
+    if (!source.includes('*b*')) return
+    assert.deepEqual(
+      cm.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
+      ['*b*', '*extra*'],
+    )
+    assert.deepEqual(
+      cm.records.filter((r) => r.kind === Kind.Link).map((r) => source.slice(r.start, r.end)),
+      ['[c](/u)', '[d](/v)'],
+    )
+    // Under GFM, editor records decorate every authored cell (matching mdast), while
+    // semantic table rows normalize to the 3 delimiter columns.
+    assert.deepEqual(
+      gfm.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
+      ['*b*', '*extra*'],
+    )
+    assert.equal(
+      walkSemantic(gfm.semantics.root).filter((n) => n.type === 'emphasis').length,
+      1,
+    )
+  } finally {
+    gfmDoc.dispose()
+    cmDoc.dispose()
+  }
+}
+
 test('gfm: false degrades pipe tables to paragraphs across decorations, folds, semantics, and presentation', () => {
   const cases = [
     'a|b\n-|-\n',
     'a | *b* | [c](/u)\n---|---|---\n1 \\| 2 | **x** | [d](/v) | *extra*\nshort',
   ]
-  for (const source of cases) {
-    const gfmDoc = new MarkdownDocument({ gfm: true })
-    const cmDoc = new MarkdownDocument({ gfm: false })
-    try {
-      gfmDoc.setText(source)
-      cmDoc.setText(source)
-      const gfm = readAll(gfmDoc, source)
-      const cm = readAll(cmDoc, source)
-
-      assert.equal(gfm.records.filter((r) => r.kind === Kind.Table).length, 1)
-      assert.equal(gfm.records.filter((r) => r.kind === Kind.TableDelimiterRow).length, 1)
-      // Root section + pipe_table fold under GFM; only root section fold when GFM is disabled.
-      assert.equal(gfm.folds.length, 2)
-      assert.deepEqual(
-        gfm.semantics.root.children.map((c) => c.type),
-        ['table'],
-      )
-
-      assert.equal(cm.records.filter((r) => r.kind === Kind.Table).length, 0)
-      assert.equal(cm.records.filter((r) => r.kind === Kind.TableDelimiterRow).length, 0)
-      assert.equal(cm.folds.length, 1)
-      assert.equal(cm.records.filter((r) => r.kind === Kind.Paragraph).length, 1)
-      assert.deepEqual(
-        cm.semantics.root.children.map((c) => c.type),
-        ['paragraph'],
-      )
-      assert.deepEqual(cm.open.root, cm.semantics.root)
-      assert.deepEqual(cm.ended.root, cm.semantics.root)
-
-      if (source.includes('*b*')) {
-        assert.deepEqual(
-          cm.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
-          ['*b*', '*extra*'],
-        )
-        assert.deepEqual(
-          cm.records.filter((r) => r.kind === Kind.Link).map((r) => source.slice(r.start, r.end)),
-          ['[c](/u)', '[d](/v)'],
-        )
-        // Under GFM, editor records decorate every authored cell (matching mdast), while
-        // semantic table rows normalize to the 3 delimiter columns.
-        assert.deepEqual(
-          gfm.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
-          ['*b*', '*extra*'],
-        )
-        assert.equal(
-          walkSemantic(gfm.semantics.root).filter((n) => n.type === 'emphasis').length,
-          1,
-        )
-      }
-    } finally {
-      gfmDoc.dispose()
-      cmDoc.dispose()
-    }
-  }
+  for (const source of cases) assertPipeTableDegradation(source)
 })
 
 test('pipe table cell splitting handles escaped pipes and trailing pipes consistently in records and semantics', () => {
@@ -258,34 +267,36 @@ test('task items with content honor gfm flag and avoid leaf cache collisions und
   }
 })
 
+function assertStandaloneTaskItem(gfm: boolean, source: string): void {
+  const doc = new MarkdownDocument({ gfm })
+  try {
+    doc.setText(source)
+    const state = readAll(doc, source)
+    assert.equal(state.records.filter((r) => r.kind === Kind.Task).length, 0, `${gfm}:${source}`)
+    const paragraphs = state.records.filter((r) => r.kind === Kind.Paragraph)
+    assert.ok(paragraphs.length >= 1, `${gfm}:${source}`)
+    assert.deepEqual([paragraphs[0].start, paragraphs[0].end], [2, 5])
+    const listItems = walkSemantic(state.semantics.root).filter((n) => n.type === 'listItem')
+    assert.deepEqual(
+      listItems.map((n) => n.checked),
+      [null],
+    )
+    const expectedLinks = source.includes('[x]: /u') ? ['[x]'] : []
+    assert.deepEqual(
+      state.records.filter((r) => r.kind === Kind.Link).map((r) => source.slice(r.start, r.end)),
+      expectedLinks,
+    )
+    assert.deepEqual(state.ended.root, state.semantics.root)
+    if (!gfm || source.includes('\n')) assert.deepEqual(state.open.root, state.semantics.root)
+  } finally {
+    doc.dispose()
+  }
+}
+
 test('standalone marker-only task items emit literal paragraph and zero Task records under both profiles', () => {
   const sources = ['- [x]', '- [ ]', '- [x]\n\n  later', '- [x]\n\n[x]: /u']
   for (const gfm of [false, true]) {
-    for (const source of sources) {
-      const doc = new MarkdownDocument({ gfm })
-      try {
-        doc.setText(source)
-        const state = readAll(doc, source)
-        assert.equal(state.records.filter((r) => r.kind === Kind.Task).length, 0, `${gfm}:${source}`)
-        const paragraphs = state.records.filter((r) => r.kind === Kind.Paragraph)
-        assert.ok(paragraphs.length >= 1, `${gfm}:${source}`)
-        assert.deepEqual([paragraphs[0].start, paragraphs[0].end], [2, 5])
-        const listItems = walkSemantic(state.semantics.root).filter((n) => n.type === 'listItem')
-        assert.deepEqual(
-          listItems.map((n) => n.checked),
-          [null],
-        )
-        const expectedLinks = source.includes('[x]: /u') ? ['[x]'] : []
-        assert.deepEqual(
-          state.records.filter((r) => r.kind === Kind.Link).map((r) => source.slice(r.start, r.end)),
-          expectedLinks,
-        )
-        assert.deepEqual(state.ended.root, state.semantics.root)
-        if (!gfm || source.includes('\n')) assert.deepEqual(state.open.root, state.semantics.root)
-      } finally {
-        doc.dispose()
-      }
-    }
+    for (const source of sources) assertStandaloneTaskItem(gfm, source)
   }
 })
 
@@ -306,48 +317,36 @@ test('empty leading table cell on a fresh document does not crash in decorations
   }
 })
 
+function assertTaskPrefixQuery(source: string): void {
+  const doc = new MarkdownDocument({ gfm: false })
+  try {
+    doc.setText(source)
+    const row0 = doc.decorationsForRows(0, 1)
+    assert.deepEqual(slicesOfKind(row0, source, Kind.Link), ['[x]'], source)
+    assert.equal(slicesOfKind(row0, source, Kind.Paragraph).length, 1, source)
+
+    // Partial prefix ending right after `[x]` before the paragraph starts.
+    const prefix = doc.decorations(0, 5)
+    assert.deepEqual(slicesOfKind(prefix, source, Kind.Link), ['[x]'], source)
+
+    // Query wholly inside the whitespace gap between `[x]` and `item`.
+    const gapEnd = source.startsWith('- [x] ') ? 6 : 8
+    const gap = doc.decorations(5, gapEnd)
+    assert.deepEqual(slicesOfKind(gap, source, Kind.Link), ['[x]'], source)
+    assert.equal(slicesOfKind(gap, source, Kind.Paragraph).length, 1, source)
+
+    // Full-document query emits each paragraph and link exactly once.
+    const full = readRecords(doc, source.length)
+    assert.equal(full.filter((r) => r.kind === Kind.Paragraph).length, 1, source)
+    assert.equal(full.filter((r) => r.kind === Kind.Link).length, 1, source)
+  } finally {
+    doc.dispose()
+  }
+}
+
 test('first-row decoration query under gfm: false preserves literal task marker links without duplicating records', () => {
   for (const source of ['- [x]\n  item\n\n[x]: /u', '- [x] item\n\n[x]: /u']) {
-    const doc = new MarkdownDocument({ gfm: false })
-    try {
-      doc.setText(source)
-      const row0 = doc.decorationsForRows(0, 1)
-      const row0Links: string[] = []
-      const row0Paras: string[] = []
-      for (let i = 0; i < row0.length; i += 4) {
-        if (row0[i + 2] === Kind.Link) row0Links.push(source.slice(row0[i], row0[i + 1]))
-        if (row0[i + 2] === Kind.Paragraph) row0Paras.push(source.slice(row0[i], row0[i + 1]))
-      }
-      assert.deepEqual(row0Links, ['[x]'], source)
-      assert.equal(row0Paras.length, 1, source)
-
-      // Partial prefix ending right after `[x]` before the paragraph starts.
-      const prefix = doc.decorations(0, 5)
-      const prefixLinks: string[] = []
-      for (let i = 0; i < prefix.length; i += 4) {
-        if (prefix[i + 2] === Kind.Link) prefixLinks.push(source.slice(prefix[i], prefix[i + 1]))
-      }
-      assert.deepEqual(prefixLinks, ['[x]'], source)
-
-      // Query wholly inside the whitespace gap between `[x]` and `item`.
-      const gapEnd = source.startsWith('- [x] ') ? 6 : 8
-      const gap = doc.decorations(5, gapEnd)
-      const gapLinks: string[] = []
-      const gapParas: string[] = []
-      for (let i = 0; i < gap.length; i += 4) {
-        if (gap[i + 2] === Kind.Link) gapLinks.push(source.slice(gap[i], gap[i + 1]))
-        if (gap[i + 2] === Kind.Paragraph) gapParas.push(source.slice(gap[i], gap[i + 1]))
-      }
-      assert.deepEqual(gapLinks, ['[x]'], source)
-      assert.equal(gapParas.length, 1, source)
-
-      // Full-document query emits each paragraph and link exactly once.
-      const full = readRecords(doc, source.length)
-      assert.equal(full.filter((r) => r.kind === Kind.Paragraph).length, 1, source)
-      assert.equal(full.filter((r) => r.kind === Kind.Link).length, 1, source)
-    } finally {
-      doc.dispose()
-    }
+    assertTaskPrefixQuery(source)
   }
 })
 
@@ -721,6 +720,31 @@ test('CommonMark list item with many blank-separated paragraphs stays fast for u
   }
 })
 
+function assertIncrementalEditsAgree(gfm: boolean, math: boolean): void {
+  const doc = new MarkdownDocument({ gfm, math })
+  const fresh = new MarkdownDocument({ gfm, math })
+  let text = '- [x]\n\n> a | *b*\n> - | -\n'
+  const edits: Array<[number, number, string]> = [
+    [5, 5, ' item'],
+    [5, 10, ''],
+    [text.length, text.length, '> c | d\n'],
+    [0, 0, '[x]: /u\n\n'],
+    [0, 9, ''],
+  ]
+  try {
+    doc.setText(text)
+    for (const [from, to, insert] of edits) {
+      doc.edit(from, to, insert)
+      text = text.slice(0, from) + insert + text.slice(to)
+      fresh.setText(text)
+      assert.deepEqual(readAll(doc, text), readAll(fresh, text))
+    }
+  } finally {
+    doc.dispose()
+    fresh.dispose()
+  }
+}
+
 for (const [gfm, math] of [
   [false, false],
   [false, true],
@@ -728,27 +752,6 @@ for (const [gfm, math] of [
   [true, true],
 ] as const) {
   test(`incremental edits toggling task content and pipe tables agree with fresh parse (gfm=${gfm}, math=${math})`, () => {
-    const doc = new MarkdownDocument({ gfm, math })
-    const fresh = new MarkdownDocument({ gfm, math })
-    let text = '- [x]\n\n> a | *b*\n> - | -\n'
-    try {
-      doc.setText(text)
-      const edits: Array<[number, number, string]> = [
-        [5, 5, ' item'],
-        [5, 10, ''],
-        [text.length, text.length, '> c | d\n'],
-        [0, 0, '[x]: /u\n\n'],
-        [0, 9, ''],
-      ]
-      for (const [from, to, insert] of edits) {
-        doc.edit(from, to, insert)
-        text = text.slice(0, from) + insert + text.slice(to)
-        fresh.setText(text)
-        assert.deepEqual(readAll(doc, text), readAll(fresh, text))
-      }
-    } finally {
-      doc.dispose()
-      fresh.dispose()
-    }
+    assertIncrementalEditsAgree(gfm, math)
   })
 }

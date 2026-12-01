@@ -157,15 +157,12 @@ static uint32_t push_block_tail(Document *d, TSNode node, uint32_t from, bool *l
     push_lines(d, from, end(node), line_start);
   return end(node);
 }
-static void push_task_prefix(Document *d, TSNode task, uint32_t limit, bool *line_start) {
-  if (ts_node_is_null(task)) return;
-  uint32_t from = start(task);
-  for (TSNode sib = ts_node_next_named_sibling(task);
-       !ts_node_is_null(sib) && start(sib) < limit;
-       sib = ts_node_next_named_sibling(sib)) {
-    if (!is(sib, d->ids.block_continuation) || end(sib) > limit) continue;
-    push_lines(d, from, start(sib), line_start);
-    from = end(sib);
+static void push_task_prefix(Document *d, GfmTaskItem task, uint32_t limit, bool *line_start) {
+  if (ts_node_is_null(task.task)) return;
+  uint32_t from = start(task.task);
+  if (task.cont_end > task.cont_start && task.cont_start >= from && task.cont_end <= limit) {
+    push_lines(d, from, task.cont_start, line_start);
+    from = task.cont_end;
   }
   push_lines(d, from, limit, line_start);
 }
@@ -333,7 +330,7 @@ static void retain_code_padding(Document *d, Words *generated) {
   free(generated->v);
 }
 
-void leaf_build_with_task(Document *d, TSNode node, int kind, TSNode task_prefix) {
+void leaf_build_with_task(Document *d, TSNode node, int kind, GfmTaskItem task) {
   leaf_clear(&d->leaf);
   d->leaf.source = d->text;
   d->leaf.source_end = end(node);
@@ -380,7 +377,7 @@ void leaf_build_with_task(Document *d, TSNode node, int kind, TSNode task_prefix
   // Virtual columns belong to the consumed tab, before any authored inline prefix.
   for (uint32_t i = 0; i < padding; i++) push_character(&d->leaf, ' ', prefix - 1, prefix);
   if (lazy) a = prefix;
-  if (kind == PARAGRAPH) push_task_prefix(d, task_prefix, a, &line_start);
+  if (kind == PARAGRAPH) push_task_prefix(d, task, a, &line_start);
   Words generated = {0};
   count = ts_node_named_child_count(in);
   for (uint32_t i = 0; i < count; i++) {
@@ -401,7 +398,7 @@ void leaf_build_with_task(Document *d, TSNode node, int kind, TSNode task_prefix
   word(&d->leaf.starts, b);
 }
 void leaf_build(Document *d, TSNode node, int kind) {
-  leaf_build_with_task(d, node, kind, (TSNode){0});
+  leaf_build_with_task(d, node, kind, (GfmTaskItem){0});
 }
 static void leaf_record(Leaf *l, Words *out, uint32_t a, uint32_t b, uint32_t kind) {
   if (a > b || b > l->n)

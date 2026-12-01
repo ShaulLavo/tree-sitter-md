@@ -97,8 +97,15 @@ bool leaf_lazy_definition_line(Document *d, TSNode paragraph);
 uint32_t source_column(Document *d, uint32_t at);
 uint32_t list_item_indent(Document *d, TSNode item);
 uint32_t leaf_definition_padding(Document *d, TSNode paragraph);
+typedef struct {
+  TSNode task;
+  TSNode owner;
+  uint32_t cont_start;
+  uint32_t cont_end;
+} GfmTaskItem;
+
 void leaf_build(Document *d, TSNode node, int kind);
-void leaf_build_with_task(Document *d, TSNode node, int kind, TSNode task_prefix);
+void leaf_build_with_task(Document *d, TSNode node, int kind, GfmTaskItem task);
 void leaf_single(Document *d, uint32_t a, uint32_t b);
 uint32_t strip_definitions(Leaf *leaf, cmark_reference_map *map, Words *records);
 void inline_resolve(Leaf *leaf, int kind, bool gfm, bool cjk, bool math, cmark_reference_map *defs, Words *out,
