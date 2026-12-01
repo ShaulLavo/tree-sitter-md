@@ -244,7 +244,7 @@ async function worker(config) {
   const importMs = performance.now() - importStarted
   stages.afterImport = memory(api)
   const initStarted = performance.now()
-  await api.init()
+  await api.init({ math: true })
   const coldInitMs = performance.now() - initStarted
   stages.afterInit = memory(api)
   const retained = retain(api, config.worker, stages)

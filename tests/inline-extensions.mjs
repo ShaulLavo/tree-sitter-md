@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const available = spawnSync('clang', ['--version'], { encoding: 'utf8' }).status === 0
-const sources = ['allocator', 'buffer', 'cmark_ctype', 'houdini_html_u', 'inlines', 'node', 'references', 'scanners', 'utf8']
+const sources = ['allocator', 'buffer', 'cmark_ctype', 'houdini_html_u', 'inlines', 'node', 'refdef', 'references', 'scanners', 'utf8']
 test('native inline math, CJK and footnote hooks preserve values and ranges', {
   skip: available ? false : 'clang is required for the native inline extension controls',
 }, () => {

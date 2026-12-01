@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { init, MarkdownDocument } from "../js/index.js";
 import type { SemanticBlock, SemanticRoot, SemanticTableCell } from "../js/semantic.js";
 
-await init();
+await init({ math: true });
 
 const range = (start: number, end: number) => ({ start, end });
 const cell = (value: string, start: number, end: number, textStart: number): SemanticTableCell => ({

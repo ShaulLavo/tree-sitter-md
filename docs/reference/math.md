@@ -1,6 +1,6 @@
 # Math
 
-`math: true` turns on `$$` math. It does this by parsing blocks with a second block grammar, `tree-sitter-markdown-math.wasm`. `math: false` keeps the base grammar and its ordinary lazy paragraph continuations. The choice belongs to each document, and scanner state is not shared between documents.
+`math: true` turns on `$$` math. It does this by parsing blocks with a second block grammar, `tree-sitter-markdown-math.wasm`, loaded on demand via `init({ math: true })`, `init({ mathGrammar })`, or `initMath()`. `math: false` keeps the base grammar and its ordinary lazy paragraph continuations. The choice belongs to each document, and scanner state is not shared between documents.
 
 The second grammar is the base grammar plus `$$` flow math blocks, and nothing else.
 

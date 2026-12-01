@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { decodePresentation, decodeSemanticRoot } from '../js/semantic.js'
+import { decodePresentation, decodeSemanticRoot } from './semantic-validator.mjs'
 
 const range = { start: 0, end: 5 }
 function payload(inline = { type: 'text', value: 'hello', range }) {

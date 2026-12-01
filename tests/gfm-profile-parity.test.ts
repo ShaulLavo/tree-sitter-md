@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { init, Kind, MarkdownDocument } from '../js/index.js'
 
-await init()
+await init({ math: true })
 
 type RecordItem = {
   readonly start: number

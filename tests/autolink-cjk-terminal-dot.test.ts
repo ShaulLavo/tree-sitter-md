@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { init, MarkdownDocument, Kind } from '../js/index.js'
 import type { SemanticInline, PresentationInline } from '../js/semantic.js'
 
-await init()
+await init({ math: true })
 
 type Inline = SemanticInline | PresentationInline
 function links(nodes: readonly Inline[]): Extract<Inline, { type: 'link' }>[] {

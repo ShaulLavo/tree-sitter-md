@@ -35,15 +35,15 @@ static void slow_character(Leaf *l, uint32_t c, uint32_t a, uint32_t b) {
 }
 static void slow_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
   while (a < b) {
-    uint32_t c = d->text[a], n = 1;
+    uint32_t c = text_at(d, a), n = 1;
     if (*line_start && (c == ' ' || c == '\t')) {
       a++;
       continue;
     }
     *line_start = false;
-    if (c >= 0xd800 && c < 0xdc00 && a + 1 < b && d->text[a + 1] >= 0xdc00 &&
-        d->text[a + 1] < 0xe000) {
-      c = 0x10000 + ((c - 0xd800) << 10) + (d->text[a + 1] - 0xdc00);
+    if (c >= 0xd800 && c < 0xdc00 && a + 1 < b && text_at(d, a + 1) >= 0xdc00 &&
+        text_at(d, a + 1) < 0xe000) {
+      c = 0x10000 + ((c - 0xd800) << 10) + (text_at(d, a + 1) - 0xdc00);
       n = 2;
     }
     if (c >= 0xd800 && c < 0xe000)
@@ -97,9 +97,10 @@ int main(void) {
   uint32_t seed = 11;
   static uint16_t text[4096];
   Document actual = {0}, expected = {0};
-  actual.text = expected.text = text;
   for (uint32_t round = 0; round < 30000; round++) {
     fill(text, 4096, round % 3, &seed);
+    text_set(&actual.seq, text, 4096);
+    text_set(&expected.seq, text, 4096);
     uint32_t a = next(&seed) % 256, b = a + next(&seed) % (4097 - a);
     leaf_single(&actual, a, b);
     leaf_clear(&expected.leaf);
@@ -112,6 +113,8 @@ int main(void) {
   // and carries line_start across them.
   for (uint32_t round = 0; round < 30000; round++) {
     fill(text, 4096, round % 3, &seed);
+    text_set(&actual.seq, text, 4096);
+    text_set(&expected.seq, text, 4096);
     uint32_t count = 2 + next(&seed) % 14, a = next(&seed) % 64;
     bool actual_start = true, expected_start = true;
     leaf_clear(&actual.leaf);
@@ -125,6 +128,8 @@ int main(void) {
     }
     same(&actual.leaf, &expected.leaf);
   }
+  text_free(&actual.seq);
+  text_free(&expected.seq);
   free_leaf(&actual.leaf);
   free_leaf(&expected.leaf);
   puts("Leaf map: 30,000 slices and 30,000 segmented blocks identical to scalar oracle");

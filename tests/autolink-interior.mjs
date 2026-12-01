@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { init, MarkdownDocument, Kind } from '../js/index.js'
 import { semanticHtml } from './semantic-html.mjs'
 
-await init()
+await init({ math: true })
 
 function read(source, input, options) {
   const document = new MarkdownDocument(options)

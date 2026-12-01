@@ -7,7 +7,7 @@ Append each chunk of a model reply to a `MarkdownDocument` and read an `'open'` 
 	```ts
 	import { init, MarkdownDocument } from 'tree-sitter-md'
 
-	await init()
+	await init({ math: true })
 	const doc = new MarkdownDocument({ gfm: true, cjk: true, math: true })
 	```
 

@@ -12,20 +12,20 @@ typedef struct { uint32_t width, from; } SourcePadding;
 
 static bool horizontal(uint16_t c) { return c == ' ' || c == '\t'; }
 static uint32_t line_end(Document *d, uint32_t at, uint32_t limit) {
-  while (at < limit && d->text[at] != '\r' && d->text[at] != '\n') at++;
+  while (at < limit && text_at(d, at) != '\r' && text_at(d, at) != '\n') at++;
   return at;
 }
 static uint32_t line_start(Document *d, uint32_t at) {
-  while (at && d->text[at - 1] != '\r' && d->text[at - 1] != '\n') at--;
+  while (at && text_at(d, at - 1) != '\r' && text_at(d, at - 1) != '\n') at--;
   return at;
 }
 static uint32_t next_line(Document *d, uint32_t at, uint32_t limit) {
   if (at == limit) return at;
-  if (d->text[at++] == '\r' && at < limit && d->text[at] == '\n') at++;
+  if (text_at(d, at++) == '\r' && at < limit && text_at(d, at) == '\n') at++;
   return at;
 }
 static uint32_t trim_end(Document *d, uint32_t at, uint32_t from) {
-  while (at > from && ws(d->text[at - 1])) at--;
+  while (at > from && ws(text_at(d, at - 1))) at--;
   return at;
 }
 static void clear(Footnotes *notes) {
@@ -47,9 +47,9 @@ static char *normalize(const unsigned char *label, uint32_t length, uint32_t *si
 static char *identifier(Document *d, uint32_t a, uint32_t b, uint32_t *size) {
   cmark_strbuf utf8 = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
   while (a < b) {
-    uint32_t c = d->text[a++];
-    if (c >= 0xd800 && c < 0xdc00 && a < b && d->text[a] >= 0xdc00 && d->text[a] < 0xe000)
-      c = 0x10000 + ((c - 0xd800) << 10) + (d->text[a++] - 0xdc00);
+    uint32_t c = text_at(d, a++);
+    if (c >= 0xd800 && c < 0xdc00 && a < b && text_at(d, a) >= 0xdc00 && text_at(d, a) < 0xe000)
+      c = 0x10000 + ((c - 0xd800) << 10) + (text_at(d, a++) - 0xdc00);
     if (c >= 0xd800 && c < 0xe000) c = 0xfffd;
     cmark_utf8proc_encode_char(c ? c : 0xfffd, &utf8);
   }
@@ -57,33 +57,33 @@ static char *identifier(Document *d, uint32_t a, uint32_t b, uint32_t *size) {
   cmark_strbuf_free(&utf8); return result;
 }
 static bool header(Document *d, uint32_t a, uint32_t b, uint32_t *label_end, uint32_t *body) {
-  if (a + 4 > b || d->text[a] != '[' || d->text[a + 1] != '^') return false;
+  if (a + 4 > b || text_at(d, a) != '[' || text_at(d, a + 1) != '^') return false;
   uint32_t at = a + 2;
-  while (at < b && d->text[at] != ']') {
-    if (ws(d->text[at]) || d->text[at] == '[') return false;
-    if (d->text[at] == '\\' && at + 1 < b) at++;
+  while (at < b && text_at(d, at) != ']') {
+    if (ws(text_at(d, at)) || text_at(d, at) == '[') return false;
+    if (text_at(d, at) == '\\' && at + 1 < b) at++;
     at++;
   }
-  if (at == a + 2 || at + 1 >= b || d->text[at + 1] != ':') return false;
+  if (at == a + 2 || at + 1 >= b || text_at(d, at + 1) != ':') return false;
   *label_end = at; at += 2;
-  while (at < b && horizontal(d->text[at])) at++;
+  while (at < b && horizontal(text_at(d, at))) at++;
   *body = at; return true;
 }
 static uint32_t indentation(Document *d, uint32_t *at, uint32_t b, uint32_t wanted) {
   uint32_t columns = 0;
-  while (*at < b && horizontal(d->text[*at]) && columns < wanted)
-    columns += d->text[(*at)++] == '\t' ? 4 - columns % 4 : 1;
+  while (*at < b && horizontal(text_at(d, *at)) && columns < wanted)
+    columns += text_at(d, (*at)++) == '\t' ? 4 - columns % 4 : 1;
   return columns;
 }
 static uint32_t source_indentation(Document *d, uint32_t *at, uint32_t b,
                                     uint32_t wanted, SourcePadding *padding) {
   uint32_t column = 0, line = *at;
-  while (line && d->text[line - 1] != '\r' && d->text[line - 1] != '\n') line--;
-  for (; line < *at; line++) column += d->text[line] == '\t' ? 4 - column % 4 : 1;
+  while (line && text_at(d, line - 1) != '\r' && text_at(d, line - 1) != '\n') line--;
+  for (; line < *at; line++) column += text_at(d, line) == '\t' ? 4 - column % 4 : 1;
   uint32_t width = padding->width < wanted ? padding->width : wanted;
   padding->width -= width;
-  while (*at < b && horizontal(d->text[*at]) && width < wanted) {
-    uint32_t added = d->text[(*at)++] == '\t' ? 4 - column % 4 : 1;
+  while (*at < b && horizontal(text_at(d, *at)) && width < wanted) {
+    uint32_t added = text_at(d, (*at)++) == '\t' ? 4 - column % 4 : 1;
     column += added; width += added;
   }
   if (width > wanted) { padding->width += width - wanted; padding->from = *at - 1; }
@@ -99,9 +99,9 @@ static bool strip_container(Document *d, uint32_t *at, uint32_t b, Container con
     if (indent) continue;
     if (padding) source_indentation(d, at, b, 3, padding);
     else indentation(d, at, b, 3);
-    if (*at == b || d->text[*at] != '>') return false;
+    if (*at == b || text_at(d, *at) != '>') return false;
     (*at)++;
-    if (*at >= b || !horizontal(d->text[*at])) continue;
+    if (*at >= b || !horizontal(text_at(d, *at))) continue;
     if (padding) source_indentation(d, at, b, 1, padding);
     else (*at)++;
   }
@@ -140,7 +140,7 @@ static void append(Document *source, Footnote *note, uint32_t a, uint32_t b, uin
     input[i] = ' '; word(&note->starts, a ? a - 1 : a); word(&note->ends, a);
   }
   for (uint32_t i = 0; i < b - a; i++) {
-    input[padding + i] = source->text[a + i];
+    input[padding + i] = text_at(source, a + i);
     word(&note->starts, a + i); word(&note->ends, a + i + 1);
   }
   tsmd_edit(note->body, note->body->len, note->body->len);
@@ -483,29 +483,47 @@ static uint32_t source_line_prefix(Document *d, uint32_t a, uint32_t b,
   return at;
 }
 static void source_body(FootnoteSource *out, FootnoteSource *parent, const Footnote *note) {
-  Document view = {.text = parent->text, .len = parent->len};
+  TextChunk chunk = {.units = parent->text, .len = parent->len, .cap = parent->len};
+  Document view = {0};
+  view.seq.chunks = &chunk;
+  view.seq.chunk_count = parent->len ? 1 : 0;
+  view.seq.len = parent->len;
+  view.seq.cache_end = parent->len;
+  view.len = parent->len;
   Container container = {.count = note->containers.n};
   if (container.count) memcpy(container.steps, note->containers.v, container.count * sizeof(uint32_t));
   uint32_t at = 0;
   bool first = true;
   while (at < view.len) {
     uint32_t stop = at; SourcePadding padding = {0};
-    while (stop < view.len && view.text[stop] != '\r' && view.text[stop] != '\n') stop++;
+    while (stop < view.len && parent->text[stop] != '\r' && parent->text[stop] != '\n') stop++;
     uint32_t from = first ? at : source_line_prefix(&view, at, stop, container, &padding);
     footnotes_source_spaces(out, parent, padding.from, padding.width);
     uint32_t next = stop;
-    if (next < view.len && view.text[next] == '\r') next++;
-    if (next < view.len && view.text[next] == '\n') next++;
+    if (next < view.len && parent->text[next] == '\r') next++;
+    if (next < view.len && parent->text[next] == '\n') next++;
     footnotes_source_slice(out, parent, from, next);
     first = false; at = next;
   }
+}
+static void footnotes_copy_root_slice(Document *document, uint32_t start, uint32_t end,
+                                      FootnoteSource *source) {
+  uint32_t count = end - start;
+  source_run(source, count, start, count, false);
+  reserve((void **)&source->text, &source->cap, source->len + count, sizeof(uint16_t));
+  if (!count) return;
+  text_copy_raw(&document->seq, start, end, source->text + source->len);
+  for (uint32_t i = 0; i < count; i++) {
+    if (!source->text[source->len + i]) source->text[source->len + i] = 0xfffd;
+  }
+  source->len += count;
 }
 bool footnotes_source_range(const Footnotes *notes, uint32_t start, uint32_t end,
                             FootnoteSource *source) {
   if (!notes || start > end || end > notes->document->len) return false;
   if (!notes->parent) {
-    source_run(source, end - start, start, end - start, false);
-    source_append(source, notes->document->text + start, end - start); return true;
+    footnotes_copy_root_slice(notes->document, start, end, source);
+    return true;
   }
   if (notes->owner_index >= notes->parent->count) return false;
   const Footnote *owner = &notes->parent->items[notes->owner_index];

@@ -4,7 +4,7 @@ import { init, MarkdownDocument } from '../js/index.js'
 import type { SemanticRoot, SemanticBlock, SemanticInline, SemanticListItem, SemanticTableRow, SemanticTableCell,
   PresentationRoot, PresentationBlock, PresentationInline, PresentationListItem, PresentationTableRow, PresentationTableCell } from '../js/semantic.js'
 
-await init()
+await init({ math: true })
 
 const options = { gfm: true, cjk: true, math: false }
 const disclosed = '- > \t$$meta\r\n  > \ty\r\n  > \t$$\r\n\r\n# tail\ud83d'

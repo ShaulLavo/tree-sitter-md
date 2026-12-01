@@ -47,7 +47,7 @@ static void mapped_string(Semantic *s, const unsigned char *text, uint32_t len,
     unsigned char c = text[i];
     if (positions && i + 2 < len && c == 0xef && text[i + 1] == 0xbf && text[i + 2] == 0xbd &&
         positions[i] != UINT32_MAX) {
-      uint16_t unit = s->d->text[positions[i]];
+      uint16_t unit = text_at(s->d, positions[i]);
       if (unit >= 0xd800 && unit < 0xe000) {
         char escape[] = {'\\', 'u', hex[unit >> 12], hex[(unit >> 8) & 15], hex[(unit >> 4) & 15], hex[unit & 15], 0};
         put(s, escape); i += 2; continue;
@@ -72,19 +72,19 @@ static void string(Semantic *s, const unsigned char *text, uint32_t len) {
 }
 static bool lone_surrogates(Document *d) {
   for (uint32_t i = 0; i < d->len; i++) {
-    uint16_t c = d->text[i];
+    uint16_t c = text_at(d, i);
     if (c < 0xd800 || c >= 0xe000) continue;
-    if (c < 0xdc00 && i + 1 < d->len && d->text[i + 1] >= 0xdc00 && d->text[i + 1] < 0xe000) { i++; continue; }
+    if (c < 0xdc00 && i + 1 < d->len && text_at(d, i + 1) >= 0xdc00 && text_at(d, i + 1) < 0xe000) { i++; continue; }
     return true;
   }
   return false;
 }
 static uint32_t literal_replacement(Document *d, uint32_t *from, uint32_t end) {
   while (*from < end) {
-    uint32_t at = (*from)++; uint16_t c = d->text[at];
+    uint32_t at = (*from)++; uint16_t c = text_at(d, at);
     if (c == 0xfffd) return at;
     if (c < 0xd800 || c >= 0xe000) continue;
-    if (c < 0xdc00 && *from < end && d->text[*from] >= 0xdc00 && d->text[*from] < 0xe000) { (*from)++; continue; }
+    if (c < 0xdc00 && *from < end && text_at(d, *from) >= 0xdc00 && text_at(d, *from) < 0xe000) { (*from)++; continue; }
     return at;
   }
   return UINT32_MAX;
@@ -191,7 +191,7 @@ static uint32_t math_owned_end(Document *d, TSNode n) {
     if (is(c, d->ids.math_delimiter)) { delimiters++; closer = end(c); }
   }
   if (delimiters > 1) {
-    while (closer < finish && d->text[closer] != '\n' && d->text[closer] != '\r') closer++;
+    while (closer < finish && text_at(d, closer) != '\n' && text_at(d, closer) != '\r') closer++;
     return closer;
   }
   TSNode tail = math_trailing_prefix(d, n);
@@ -201,10 +201,10 @@ static uint32_t math_owned_end(Document *d, TSNode n) {
   }
   if (finish == d->len) return finish;
   uint32_t row = finish, at, virtual;
-  while (row > start(n) && d->text[row - 1] != '\n' && d->text[row - 1] != '\r') row--;
+  while (row > start(n) && text_at(d, row - 1) != '\n' && text_at(d, row - 1) != '\r') row--;
   if (row < finish && !math_prefix(d, n, row, finish, &at, &virtual)) finish = row;
-  if (finish && d->text[finish - 1] == '\n') finish--;
-  if (finish && d->text[finish - 1] == '\r') finish--;
+  if (finish && text_at(d, finish - 1) == '\n') finish--;
+  if (finish && text_at(d, finish - 1) == '\r') finish--;
   return finish;
 }
 static TSNode final_math(Document *d, TSNode n) {
@@ -467,7 +467,7 @@ static cmark_node *inline_root(Semantic *s, Leaf *l, uint32_t body, bool observe
   s->defs->lookup_footnote = lookup_footnote; s->defs->footnote_context = s->root_footnotes;
   s->defs->match_autolink = tsmd_gfm_autolink_match;
   cmark_reference_uses uses = {0};
-  cmark_inline_source source = {l->source, l->starts.v + body};
+  cmark_inline_source source = {text_at_cb, l->source, l->starts.v + body};
   cmark_parse_inlines(cmark_get_default_mem_allocator(), root, s->defs,
                       (s->d->gfm ? CMARK_OPT_GFM : 0) | (s->d->cjk ? CMARK_OPT_CJK : 0) |
                         (s->d->math ? CMARK_OPT_MATH : 0) | (s->d->gfm ? CMARK_OPT_FOOTNOTES : 0) |
@@ -534,7 +534,7 @@ static void paragraph_part(Semantic *s, Leaf *l, uint32_t a, uint32_t limit, boo
     cmark_node_free(root); return;
   }
   uint32_t finish = mapped_end(l, b);
-  while (finish < l->source_end && (s->d->text[finish] == ' ' || s->d->text[finish] == '\t')) finish++;
+  while (finish < l->source_end && (text_at(s->d, finish) == ' ' || text_at(s->d, finish) == '\t')) finish++;
   separator(s, first); begin(s, "paragraph", mapped_start(l, body), finish);
   child_array(s, "children"); inline_children(s, l, root->first_child, body, false); child_array_end(s);
   cmark_node_free(root);
@@ -567,18 +567,18 @@ static void heading(Semantic *s, TSNode n, bool setext) {
 }
 static void append_utf16(cmark_strbuf *out, Document *d, uint32_t a, uint32_t b) {
   for (; a < b; a++) {
-    uint32_t c = d->text[a];
-    if (c >= 0xd800 && c < 0xdc00 && a + 1 < b && d->text[a + 1] >= 0xdc00 && d->text[a + 1] < 0xe000)
-      c = 0x10000 + ((c - 0xd800) << 10) + (d->text[++a] - 0xdc00);
+    uint32_t c = text_at(d, a);
+    if (c >= 0xd800 && c < 0xdc00 && a + 1 < b && text_at(d, a + 1) >= 0xdc00 && text_at(d, a + 1) < 0xe000)
+      c = 0x10000 + ((c - 0xd800) << 10) + (text_at(d, ++a) - 0xdc00);
     if (!c || (c >= 0xd800 && c < 0xe000)) c = 0xfffd;
-    if (c == '\r') { if (a + 1 < b && d->text[a + 1] == '\n') a++; c = '\n'; }
+    if (c == '\r') { if (a + 1 < b && text_at(d, a + 1) == '\n') a++; c = '\n'; }
     cmark_utf8proc_encode_char(c, out);
   }
 }
 static void append_line(cmark_strbuf *out, Document *d, uint32_t a, uint32_t b) {
   uint32_t column = source_column(d, a);
-  while (a < b && (d->text[a] == ' ' || d->text[a] == '\t')) {
-    uint32_t width = d->text[a++] == '\t' ? 4 - column % 4 : 1;
+  while (a < b && (text_at(d, a) == ' ' || text_at(d, a) == '\t')) {
+    uint32_t width = text_at(d, a++) == '\t' ? 4 - column % 4 : 1;
     column += width;
     for (uint32_t i = 0; i < width; i++) cmark_strbuf_putc(out, ' ');
   }
@@ -598,11 +598,11 @@ static uint32_t container_prefix(Document *d, Document *context, TSNode parent, 
     bool list = is(n, context->ids.list_item);
     uint32_t required = list ? list_item_indent(context, n) : (literal ? UINT32_MAX : 3);
     if (literal) { width = virtual_spaces < required ? virtual_spaces : required; virtual_spaces -= width; }
-    while (a < b && width < required && (d->text[a] == ' ' || d->text[a] == '\t')) {
-      uint32_t added = d->text[a] == '\t' ? 4 - column % 4 : 1;
+    while (a < b && width < required && (text_at(d, a) == ' ' || text_at(d, a) == '\t')) {
+      uint32_t added = text_at(d, a) == '\t' ? 4 - column % 4 : 1;
       column += added; width += added; a++;
     }
-    bool matched = list ? width >= required : a < b && d->text[a] == '>';
+    bool matched = list ? width >= required : a < b && text_at(d, a) == '>';
     if (literal && !matched) { a = saved; virtual_spaces = saved_virtual; virtual_from = saved_from; break; }
     if (list && width > required) virtual_from = a - 1;
     if (list) {
@@ -610,8 +610,8 @@ static uint32_t container_prefix(Document *d, Document *context, TSNode parent, 
     }
     if (!matched) break;
     column++; a++;
-    if (a < b && d->text[a] == ' ') a++;
-    else if (a < b && d->text[a] == '\t') { virtual_spaces = 3 - column % 4; virtual_from = a; a++; }
+    if (a < b && text_at(d, a) == ' ') a++;
+    else if (a < b && text_at(d, a) == '\t') { virtual_spaces = 3 - column % 4; virtual_from = a; a++; }
   }
   if (witness) footnotes_source_spaces(&witness->value, witness->source, virtual_from, virtual_spaces);
   while (virtual_spaces) { cmark_strbuf_putc(out, ' '); virtual_spaces--; }
@@ -633,9 +633,9 @@ static void trim_source_padding(cmark_strbuf *value, FootnoteSource *witness) {
 }
 static void append_source(cmark_strbuf *out, Document *d, uint32_t a, uint32_t b) {
   for (; a < b; a++) {
-    uint32_t c = d->text[a];
-    if (c >= 0xd800 && c < 0xdc00 && a + 1 < b && d->text[a + 1] >= 0xdc00 && d->text[a + 1] < 0xe000)
-      c = 0x10000 + ((c - 0xd800) << 10) + (d->text[++a] - 0xdc00);
+    uint32_t c = text_at(d, a);
+    if (c >= 0xd800 && c < 0xdc00 && a + 1 < b && text_at(d, a + 1) >= 0xdc00 && text_at(d, a + 1) < 0xe000)
+      c = 0x10000 + ((c - 0xd800) << 10) + (text_at(d, ++a) - 0xdc00);
     if (!c || (c >= 0xd800 && c < 0xe000)) c = 0xfffd;
     cmark_utf8proc_encode_char(c, out);
   }
@@ -662,7 +662,7 @@ static void code_single_witness(Semantic *s, Leaf *leaf, cmark_node *node,
     if (bytes <= 0) abort();
     uint32_t a = leaf->starts.v[from], b = leaf->ends.v[from + bytes - 1];
     if (!footnotes_map_range(s->footnotes, a, b, &a, &b)) abort();
-    bool atom = b - a != (scalar > 0xffff ? 2u : 1u) || s->root_footnotes->document->source[a] == 0;
+    bool atom = b - a != (scalar > 0xffff ? 2u : 1u) || text_raw_at(s->root_footnotes->document, a) == 0;
     code_run(witness, scalar > 0xffff ? 2 : 1, a, b, atom); from += bytes;
   }
 }
@@ -681,7 +681,7 @@ static void code_copy_runs(Semantic *s, FootnoteSourceRun run,
                            uint32_t token_start, bool *first) {
   uint32_t from = run.value_start, end = from + run.value_length;
   for (uint32_t at = from; at < end; at++) {
-    if (s->root_footnotes->document->source[run.source_start + at - run.value_start] != 0) continue;
+    if (text_raw_at(s->root_footnotes->document, run.source_start + at - run.value_start) != 0) continue;
     code_map_run(s, (FootnoteSourceRun){from, at - from, run.source_start + from - run.value_start, at - from, false}, token_start, first);
     code_map_run(s, (FootnoteSourceRun){at, 1, run.source_start + at - run.value_start, 1, true}, token_start, first);
     from = at + 1;
@@ -705,7 +705,7 @@ static void code_source_map(Semantic *s, const FootnoteSource *witness,
 static void code_source_value(Semantic *s, Leaf *leaf, cmark_node *node, uint32_t offset, uint32_t a, uint32_t b) {
   Document *d = s->d;
   uint32_t line = a;
-  while (line < b && d->text[line] != '\r' && d->text[line] != '\n') line++;
+  while (line < b && text_at(d, line) != '\r' && text_at(d, line) != '\n') line++;
   if (line == b) {
     FootnoteSource witness = {0}; code_single_witness(s, leaf, node, offset, &witness);
     put(s, ",\"sourceValue\":"); literal_string(s, node->data, node->len, a, b);
@@ -715,11 +715,17 @@ static void code_source_value(Semantic *s, Leaf *leaf, cmark_node *node, uint32_
   TSNode context = ts_node_descendant_for_byte_range(ts_tree_root_node(d->tree), a * 2, a * 2);
   FootnoteSource source = {0};
   if (!footnotes_source_range(s->footnotes, a, b, &source)) abort();
-  Document authored = {.text = source.text, .len = source.len};
+  TextChunk authored_chunk = {.units = source.text, .len = source.len, .cap = source.len};
+  Document authored = {0};
+  authored.seq.chunks = &authored_chunk;
+  authored.seq.chunk_count = source.len ? 1 : 0;
+  authored.seq.len = source.len;
+  authored.seq.cache_end = source.len;
+  authored.len = source.len;
   uint32_t source_a = a, source_b = b;
   d = &authored; a = 0; b = source.len;
   uint32_t ticks = 0;
-  while (a + ticks < b && d->text[a + ticks] == '`') ticks++;
+  while (a + ticks < b && text_at(d, a + ticks) == '`') ticks++;
   a += ticks;
   if (node->presentation != CMARK_PRESENTATION_CODE) b -= ticks;
   uint32_t from = a;
@@ -727,11 +733,11 @@ static void code_source_value(Semantic *s, Leaf *leaf, cmark_node *node, uint32_
   CodeWitness witness = {.source = &source};
   while (from < b) {
     uint32_t stop = from;
-    while (stop < b && d->text[stop] != '\r' && d->text[stop] != '\n') stop++;
+    while (stop < b && text_at(d, stop) != '\r' && text_at(d, stop) != '\n') stop++;
     append_source(&value, d, from, stop); footnotes_source_slice(&witness.value, &source, from, stop);
     if (stop == b) break;
     uint32_t next = stop + 1;
-    if (d->text[stop] == '\r' && next < b && d->text[next] == '\n') next++;
+    if (text_at(d, stop) == '\r' && next < b && text_at(d, next) == '\n') next++;
     append_source(&value, d, stop, next); footnotes_source_slice(&witness.value, &source, stop, next);
     from = container_prefix(d, s->d, context, next, b, &value, true, &witness);
   }
@@ -745,12 +751,12 @@ static void block_value(Document *d, TSNode n, uint32_t a, uint32_t b, cmark_str
   bool first = true;
   while (a < b) {
     uint32_t stop = a;
-    while (stop < b && d->text[stop] != '\r' && d->text[stop] != '\n') stop++;
+    while (stop < b && text_at(d, stop) != '\r' && text_at(d, stop) != '\n') stop++;
     uint32_t from = first ? a : container_prefix(d, d, ts_node_parent(n), a, stop, out, false, NULL);
     if (preserve_whitespace) append_utf16(out, d, from, stop);
     else append_line(out, d, from, stop);
     first = false;
-    if (stop < b) { cmark_strbuf_putc(out, '\n'); if (d->text[stop] == '\r' && stop + 1 < b && d->text[stop + 1] == '\n') stop++; stop++; }
+    if (stop < b) { cmark_strbuf_putc(out, '\n'); if (text_at(d, stop) == '\r' && stop + 1 < b && text_at(d, stop + 1) == '\n') stop++; stop++; }
     a = stop;
   }
 }
@@ -770,12 +776,12 @@ static void normalize_indent(cmark_strbuf *source, uint32_t width, bool skip_fir
   cmark_strbuf_free(source); *source = value;
 }
 static uint32_t line_end(Document *d, uint32_t at, uint32_t limit) {
-  while (at < limit && d->text[at] != '\n' && d->text[at] != '\r') at++;
+  while (at < limit && text_at(d, at) != '\n' && text_at(d, at) != '\r') at++;
   return at;
 }
 static uint32_t next_line(Document *d, uint32_t at, uint32_t limit) {
-  if (at < limit && d->text[at] == '\r') at++;
-  if (at < limit && d->text[at] == '\n') at++;
+  if (at < limit && text_at(d, at) == '\r') at++;
+  if (at < limit && text_at(d, at) == '\n') at++;
   return at;
 }
 static bool math_closer(cmark_strbuf *line, uint32_t width) {
@@ -789,8 +795,8 @@ static bool math_closer(cmark_strbuf *line, uint32_t width) {
 static uint32_t math_spaces(Document *d, uint32_t stop, uint32_t *at, uint32_t *virtual, uint32_t limit) {
   uint32_t count = *virtual < limit ? *virtual : limit;
   *virtual -= count;
-  while (*at < stop && count < limit && (d->text[*at] == ' ' || d->text[*at] == '\t')) {
-    uint32_t width = d->text[*at] == '\t' ? 4 - source_column(d, *at) % 4 : 1;
+  while (*at < stop && count < limit && (text_at(d, *at) == ' ' || text_at(d, *at) == '\t')) {
+    uint32_t width = text_at(d, *at) == '\t' ? 4 - source_column(d, *at) % 4 : 1;
     (*at)++;
     uint32_t used = width < limit - count ? width : limit - count;
     count += used; *virtual += width - used;
@@ -803,8 +809,8 @@ static bool math_prefix_item(Document *d, TSNode item, uint32_t required, uint32
   TSNode marker = ts_node_named_child(item, 0);
   if (*at != start(marker)) return math_spaces(d, stop, at, virtual, required) == required;
   uint32_t before = source_column(d, *at);
-  while (*at < end(marker) && ws(d->text[*at])) (*at)++;
-  while (*at < stop && !ws(d->text[*at])) (*at)++;
+  while (*at < end(marker) && ws(text_at(d, *at))) (*at)++;
+  while (*at < stop && !ws(text_at(d, *at))) (*at)++;
   required -= source_column(d, *at) - before + *virtual;
   *virtual = 0;
   return math_spaces(d, stop, at, virtual, required) == required;
@@ -814,7 +820,7 @@ static bool math_prefix_container(Document *d, MathContainer container, uint32_t
   if (is(container.node, d->ids.list_item))
     return math_prefix_item(d, container.node, container.indent, stop, at, virtual);
   math_spaces(d, stop, at, virtual, 3);
-  if (*virtual || *at == stop || d->text[*at] != '>') return false;
+  if (*virtual || *at == stop || text_at(d, *at) != '>') return false;
   (*at)++;
   math_spaces(d, stop, at, virtual, 1);
   return true;
@@ -822,7 +828,7 @@ static bool math_prefix_container(Document *d, MathContainer container, uint32_t
 static bool math_prefix_path(Document *d, MathContainer *path, uint32_t count, uint32_t row,
                              uint32_t stop, uint32_t *at, uint32_t *virtual) {
   *at = row; *virtual = 0;
-  while (*at && d->text[*at - 1] != '\n' && d->text[*at - 1] != '\r') (*at)--;
+  while (*at && text_at(d, *at - 1) != '\n' && text_at(d, *at - 1) != '\r') (*at)--;
   while (count) if (!math_prefix_container(d, path[--count], stop, at, virtual)) return false;
   return true;
 }
@@ -850,9 +856,9 @@ static bool math_opening(Document *d, TSNode n, uint32_t row, MathOpening *openi
   uint32_t indent = math_spaces(d, stop, &at, &virtual, 4);
   if (indent > 3) return false;
   uint32_t marker = at;
-  while (at < stop && d->text[at] == '$') at++;
+  while (at < stop && text_at(d, at) == '$') at++;
   if (at - marker < 2) return false;
-  for (uint32_t i = at; i < stop; i++) if (d->text[i] == '$') return false;
+  for (uint32_t i = at; i < stop; i++) if (text_at(d, i) == '$') return false;
   *opening = (MathOpening){marker, at, stop, at - marker, indent};
   return true;
 }
@@ -894,7 +900,7 @@ static void flow_math(Semantic *s, TSNode n, MathOpening opening, bool *first) {
   if (pending) provisional(s, "unclosed-math");
   put(s, ",\"meta\":");
   uint32_t a = opening.suffix, b = opening.opening_end;
-  while (a < b && (d->text[a] == ' ' || d->text[a] == '\t')) a++;
+  while (a < b && (text_at(d, a) == ' ' || text_at(d, a) == '\t')) a++;
   cmark_strbuf meta = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
   append_utf16(&meta, d, a, b);
   cmark_strbuf decoded = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
@@ -928,20 +934,20 @@ static uint32_t fence_end(Document *d, TSNode n, bool closed) {
     }
     return finish;
   }
-  if (finish > start(n) && d->text[finish - 1] == '\n') finish--;
-  if (finish > start(n) && d->text[finish - 1] == '\r') finish--;
+  if (finish > start(n) && text_at(d, finish - 1) == '\n') finish--;
+  if (finish > start(n) && text_at(d, finish - 1) == '\r') finish--;
   return finish;
 }
 static uint32_t quote_code_padding(Document *d, TSNode parent, uint32_t a, uint32_t b, uint32_t width) {
   TSNode marker = find_child(d, parent, d->ids.block_quote_marker);
   uint32_t at = start(marker);
-  while (at < end(marker) && d->text[at] != '>') at++;
+  while (at < end(marker) && text_at(d, at) != '>') at++;
   uint32_t content_column = source_column(d, at) + 2;
   uint32_t marker_column = source_column(d, end(marker));
   uint32_t spill = marker_column > content_column ? marker_column - content_column : 0;
   uint32_t indent = 0;
-  for (at = a; at < b && (d->text[at] == ' ' || d->text[at] == '\t'); at++)
-    indent += d->text[at] == '\t' ? 4 - source_column(d, at) % 4 : 1;
+  for (at = a; at < b && (text_at(d, at) == ' ' || text_at(d, at) == '\t'); at++)
+    indent += text_at(d, at) == '\t' ? 4 - source_column(d, at) % 4 : 1;
   uint32_t removed = indent < width ? indent : width;
   return spill + removed > width ? spill + removed - width : 0;
 }
@@ -959,7 +965,7 @@ static uint32_t list_code_padding(Document *d, TSNode n, TSNode parent) {
     if (!is(child, d->ids.block_continuation)) continue;
     uint32_t width = 0;
     for (uint32_t at = start(child); at < end(child); at++)
-      width += d->text[at] == '\t' ? 4 - width % 4 : 1;
+      width += text_at(d, at) == '\t' ? 4 - width % 4 : 1;
     if (width > list_item_indent(d, parent)) first_padding = width - list_item_indent(d, parent);
   }
   return first_padding;
@@ -967,10 +973,10 @@ static uint32_t list_code_padding(Document *d, TSNode n, TSNode parent) {
 static uint32_t standalone_code_padding(Document *d, TSNode n) {
   uint32_t first_padding = 0;
   uint32_t line = start(n);
-  while (line && d->text[line - 1] != '\n' && d->text[line - 1] != '\r') line--;
+  while (line && text_at(d, line - 1) != '\n' && text_at(d, line - 1) != '\r') line--;
   bool only_indent = true;
   for (uint32_t at = line; at < start(n); at++)
-    if (d->text[at] != ' ' && d->text[at] != '\t') only_indent = false;
+    if (text_at(d, at) != ' ' && text_at(d, at) != '\t') only_indent = false;
   uint32_t columns = source_column(d, start(n));
   if (only_indent && columns > 4) first_padding = columns - 4;
   return first_padding;
@@ -989,7 +995,7 @@ static void code(Semantic *s, TSNode n, bool fenced) {
   if (fenced) {
     width = 0;
     uint32_t at = start(opening);
-    while (at < end(opening) && (d->text[at] == ' ' || d->text[at] == '\t')) { width++; at++; }
+    while (at < end(opening) && (text_at(d, at) == ' ' || text_at(d, at) == '\t')) { width++; at++; }
     a = ts_node_is_null(content) ? b : start(content); b = ts_node_is_null(content) ? b : end(content);
     fence = code_fence(d, n);
   }
@@ -1018,10 +1024,10 @@ static void code(Semantic *s, TSNode n, bool fenced) {
   uint32_t finish = content_end(d, n);
   if (!fenced) {
     uint32_t line = end(n);
-    while (line > a && d->text[line - 1] != '\n' && d->text[line - 1] != '\r') line--;
+    while (line > a && text_at(d, line - 1) != '\n' && text_at(d, line - 1) != '\r') line--;
     uint32_t column = 0, at = line;
-    while (at < end(n) && (d->text[at] == ' ' || d->text[at] == '\t')) {
-      column += d->text[at] == '\t' ? 4 - column % 4 : 1; at++;
+    while (at < end(n) && (text_at(d, at) == ' ' || text_at(d, at) == '\t')) {
+      column += text_at(d, at) == '\t' ? 4 - column % 4 : 1; at++;
     }
     if (at == end(n) && column >= 4) finish = end(n);
   }
@@ -1047,7 +1053,7 @@ static bool block_kind(Document *d, TSNode n) {
     id == i->indented_code_block || id == i->html_block || id == i->pipe_table || (i->math_flow && id == i->math_flow);
 }
 static bool trailing_source_end(Semantic *s, uint32_t position) {
-  while (position < s->d->len && ws(s->d->text[position])) position++;
+  while (position < s->d->len && ws(text_at(s->d, position))) position++;
   return open_source_end(s, position);
 }
 static bool visible_inline(cmark_node *root) {
@@ -1108,7 +1114,7 @@ static bool empty_trailing_block(Semantic *s, TSNode node) {
 static bool suppress_empty_block(Semantic *s, TSNode node) {
   if (!s->open || !empty_trailing_block(s, node)) return false;
   uint32_t finish = end(node);
-  while (finish > start(node) && ws(s->d->text[finish - 1])) finish--;
+  while (finish > start(node) && ws(text_at(s->d, finish - 1))) finish--;
   if (finish == start(node)) return false;
   suppressed(s, start(node), finish);
   return true;
@@ -1140,8 +1146,8 @@ static void spread_store(Spreads *spreads, TSNode node, Spread value) {
 }
 static bool owned_quote_line(Document *d, uint32_t *line, uint32_t depth) {
   uint32_t quotes = 0;
-  while (*line && d->text[*line - 1] != '\n' && d->text[*line - 1] != '\r') {
-    uint16_t unit = d->text[--*line];
+  while (*line && text_at(d, *line - 1) != '\n' && text_at(d, *line - 1) != '\r') {
+    uint16_t unit = text_at(d, --*line);
     if (unit == '>') { quotes++; continue; }
     if (unit != ' ' && unit != '\t') return true;
   }
@@ -1153,7 +1159,7 @@ static uint32_t quote_spread_end(Document *d, TSNode quote, uint32_t depth) {
     uint32_t line = b;
     if (owned_quote_line(d, &line, depth)) return b;
     b = line;
-    while (b > start(quote) && ws(d->text[b - 1])) b--;
+    while (b > start(quote) && ws(text_at(d, b - 1))) b--;
   }
   return b;
 }
@@ -1216,8 +1222,8 @@ static void list(Semantic *s, TSNode n) {
   bool ordered = is(marker, d->ids.marker_dot) || is(marker, d->ids.marker_paren);
   begin(s, "list", start(n), content_end(d, n)); put(s, ordered ? ",\"ordered\":true,\"start\":" : ",\"ordered\":false,\"start\":");
   uint32_t value = 0, at = start(marker);
-  while (at < end(marker) && ws(d->text[at])) at++;
-  while (at < end(marker) && d->text[at] >= '0' && d->text[at] <= '9') value = value * 10 + d->text[at++] - '0';
+  while (at < end(marker) && ws(text_at(d, at))) at++;
+  while (at < end(marker) && text_at(d, at) >= '0' && text_at(d, at) <= '9') value = value * 10 + text_at(d, at++) - '0';
   if (ordered) number(s, value); else put(s, "null");
   put(s, container_spread(s, n) ? ",\"spread\":true" : ",\"spread\":false"); child_array(s, "items");
   bool first = true;
@@ -1236,7 +1242,7 @@ static void table_cell(Semantic *s, uint32_t a, uint32_t b, uint32_t from, uint3
 static void table_row(Semantic *s, TSNode row, uint32_t columns) {
   Words positions = {0}; gfm_split_table_cells(s->d, row, &positions);
   uint32_t from = start(row);
-  while (from < end(row) && (s->d->text[from] == ' ' || s->d->text[from] == '\t')) from++;
+  while (from < end(row) && (text_at(s->d, from) == ' ' || text_at(s->d, from) == '\t')) from++;
   begin(s, "tableRow", from, content_end(s->d, row)); child_array(s, "cells");
   bool first = true;
   for (uint32_t i = 0; i < columns; i++) {
@@ -1253,12 +1259,12 @@ static void table(Semantic *s, TSNode n) {
   Document *d = s->d; TSNode delimiter = find_child(d, n, d->ids.pipe_table_delimiter_row);
   Words positions = {0}; gfm_split_table_cells(d, delimiter, &positions); uint32_t columns = positions.n / 4;
   uint32_t from = start(n);
-  while (from < end(n) && (d->text[from] == ' ' || d->text[from] == '\t')) from++;
+  while (from < end(n) && (text_at(d, from) == ' ' || text_at(d, from) == '\t')) from++;
   begin(s, "table", from, content_end(d, n)); put(s, ",\"align\":[");
   for (uint32_t i = 0; i < columns; i++) {
     if (i) put(s, ",");
     uint32_t a = positions.v[i * 4], b = positions.v[i * 4 + 1];
-    bool left = a < b && d->text[a] == ':', right = a < b && d->text[b - 1] == ':';
+    bool left = a < b && text_at(d, a) == ':', right = a < b && text_at(d, b - 1) == ':';
     if (left && right) put(s, "\"center\"");
     else if (left) put(s, "\"left\"");
     else if (right) put(s, "\"right\"");
@@ -1308,7 +1314,7 @@ static void html(Semantic *s, TSNode n) {
   if (closed && value.size && value.ptr[value.size - 1] == '\n') cmark_strbuf_truncate(&value, value.size - 1);
   uint32_t finish = end(n);
   if (closed) {
-    while (finish > start(n) && (s->d->text[finish - 1] == '\r' || s->d->text[finish - 1] == '\n')) finish--;
+    while (finish > start(n) && (text_at(s->d, finish - 1) == '\r' || text_at(s->d, finish - 1) == '\n')) finish--;
     if (!terminator) finish = content_end(s->d, n);
   }
   begin(s, "html", start(n), finish); put(s, ",\"value\":");
@@ -1321,7 +1327,7 @@ static __attribute__((noinline)) void block_leaf(Semantic *s, TSNode n, bool *fi
   if (i->math_flow && id == i->math_flow) { math_block(s, n, first); return; }
   if (id == i->indented_code_block) {
     bool content = false;
-    for (uint32_t at = start(n); at < end(n); at++) if (!ws(d->text[at])) content = true;
+    for (uint32_t at = start(n); at < end(n); at++) if (!ws(text_at(d, at))) content = true;
     if (!content) return;
   }
   separator(s, first);

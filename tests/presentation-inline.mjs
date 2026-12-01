@@ -4,7 +4,7 @@ import { init, MarkdownDocument } from '../js/index.js'
 import manifest from './streaming/fixtures.mjs'
 import { compareObservation, runFixtureMatrix } from './streaming/driver.mjs'
 
-await init()
+await init({ math: true })
 
 const options = { gfm: true, cjk: true, math: true }
 const range = (start, end) => ({ start, end })

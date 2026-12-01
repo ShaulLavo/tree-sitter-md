@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { init, MarkdownDocument } from '../js/index.js'
 import { semanticHtml } from './semantic-html.mjs'
 
-await init()
+await init({ math: true })
 // Captured through Fregat's remark attention, GFM and CJK strikethrough plugins.
 const fixtures: readonly { readonly source: string; readonly html: string }[] =
   JSON.parse(readFileSync(new URL('./fixtures/mixed-delimiters.json', import.meta.url), 'utf8'))

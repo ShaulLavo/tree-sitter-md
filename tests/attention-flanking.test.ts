@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { init, MarkdownDocument } from '../js/index.js'
 import type { SemanticInline } from '../js/semantic.js'
 
-await init()
+await init({ math: true })
 const options = { gfm: true, cjk: true, math: true }
 const text = (value: string, start: number, end: number): SemanticInline => ({ type: 'text', value, range: { start, end } })
 const span = (type: 'emphasis' | 'strong' | 'delete', start: number, end: number, children: readonly SemanticInline[]): SemanticInline => ({ type, range: { start, end }, children })

@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { init, MarkdownDocument } from '../js/index.js'
 import type { SemanticBlock } from '../js/semantic.js'
 
-await init()
+await init({ math: true })
 const cases: { id: string; mode: string; family: string; source: string; utf16LeSha256: string }[] =
   JSON.parse(readFileSync(new URL('./fixtures/block-interruption.json', import.meta.url), 'utf8'))
 

@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { init, Kind, MarkdownDocument } from '../js/index.js'
 import type { SemanticRange } from '../js/semantic.js'
 
-await init()
+await init({ math: true })
 type Attention = readonly [string, number, number]
 type Node = { readonly type: string; readonly range: SemanticRange | null;
   readonly children?: readonly Node[]; readonly items?: readonly Node[];

@@ -6,7 +6,7 @@ import type { SemanticRoot, SemanticBlock, SemanticInline, SemanticListItem, Sem
   PresentationRoot, PresentationBlock, PresentationInline, PresentationListItem, PresentationTableRow, PresentationTableCell } from '../js/semantic.js'
 import fixtures from './fixtures/autolink-boundaries.json' with { type: 'json' }
 
-await init()
+await init({ math: true })
 
 type Node = SemanticRoot | SemanticBlock | SemanticInline | SemanticListItem | SemanticTableRow | SemanticTableCell
   | PresentationRoot | PresentationBlock | PresentationInline | PresentationListItem | PresentationTableRow | PresentationTableCell

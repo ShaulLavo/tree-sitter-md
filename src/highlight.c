@@ -17,16 +17,16 @@ static void link_caps(Document *d, uint32_t at, uint32_t s, uint32_t e) {
       break;
     }
   }
-  if (!label || d->text[s] == '<') {
+  if (!label || text_at(d, s) == '<') {
     cap(&d->out, s, e, 5);
     return;
   }
   uint32_t a = label[0], b = label[1];
   cap(&d->out, s, a, 4);
   cap(&d->out, a, b, 6);
-  if (b < e && d->text[b] == ']')
+  if (b < e && text_at(d, b) == ']')
     cap(&d->out, b, b + 1, 4);
-  if (b + 1 < e && d->text[b + 1] == '(') {
+  if (b + 1 < e && text_at(d, b + 1) == '(') {
     cap(&d->out, b + 1, b + 2, 4);
     cap(&d->out, b + 2, e - 1, 5);
     cap(&d->out, e - 1, e, 4);
@@ -42,7 +42,7 @@ static void capture(Document *d, uint32_t i) {
   uint32_t *r = d->spare.v + i, s = r[0], e = r[1], kind = r[2], k = 0;
   switch (kind) {
   case H:
-    while (e > s && (d->text[e - 1] == '\n' || d->text[e - 1] == '\r'))
+    while (e > s && (text_at(d, e - 1) == '\n' || text_at(d, e - 1) == '\r'))
       e--;
     cap(&d->out, s, e, 1);
     break;
@@ -63,7 +63,7 @@ static void capture(Document *d, uint32_t i) {
     cap(&d->out, s, e, 4);
     break;
   case CSPAN:
-    while (s + k < e && d->text[s + k] == '`')
+    while (s + k < e && text_at(d, s + k) == '`')
       k++;
     cap(&d->out, s, e, 3);
     cap(&d->out, s, s + k, 4);
@@ -72,7 +72,7 @@ static void capture(Document *d, uint32_t i) {
   case EM:
   case STRONG:
   case DEL:
-    while (s + k < e && d->text[s + k] == d->text[s] && k < 2)
+    while (s + k < e && text_at(d, s + k) == text_at(d, s) && k < 2)
       k++;
     if (kind == EM)
       k = 1;

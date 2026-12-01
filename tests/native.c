@@ -34,12 +34,16 @@ static void presentation_equal(Document *incremental, Document *fresh) {
     tsmd_semantic_release(incremental);
   }
 }
+uint16_t *tsmd_source(Document *);
 static void source_equal(Document *d, const uint16_t *source, uint32_t length) {
   assert(d->len == length);
-  assert(d->source != d->text);
-  assert(!memcmp(d->source, source, length * sizeof(uint16_t)));
-  for (uint32_t i = 0; i < length; i++)
-    assert(d->text[i] == (source[i] ? source[i] : 0xfffd));
+  assert(d->seq.len == length);
+  if (length)
+    assert(!memcmp(tsmd_source(d), source, length * sizeof(uint16_t)));
+  for (uint32_t i = 0; i < length; i++) {
+    assert(text_raw_at(d, i) == source[i]);
+    assert(text_at(d, i) == (source[i] ? source[i] : 0xfffd));
+  }
 }
 static void source_ownership(void) {
   Document *d = test_document(13);
@@ -234,10 +238,49 @@ static void gfm_domains(void) {
   }
 }
 
+static void duplicate_ref_rescan(void) {
+  Document *doc = test_document(1);
+  Document *fresh = test_document(1);
+  // Inside a GFM task item, "[a]: /1\n  [a]: /2\n  body" parses as one paragraph node whose
+  // single DefSource map holds both duplicate [a] definitions (map->size == 2).
+  const char *v1 = "- [ ] [a]: /1\n  [a]: /2\n  body\n\n[b]: /b\n\n[a] [b]\n";
+  uint16_t buf[128];
+  uint32_t len = 0;
+  for (const char *p = v1; *p; p++)
+    buf[len++] = (uint16_t)(unsigned char)*p;
+  set(doc, buf, len);
+  assert(doc->source_count == 2);
+  assert(doc->sources[0].map->size == 2);
+
+  // Edit inside the paragraph source so scan_range revisits it in insert_source (comparing
+  // old and new maps), then edit [b] to trigger rebuild_defs -> copy_refs over that map.
+  uint16_t *in = tsmd_input(doc, 1);
+  in[0] = 'X';
+  tsmd_edit(doc, 29, 30); // "body" -> "bodX"
+  assert(doc->source_count == 2);
+  assert(doc->sources[0].map->size == 2);
+  assert(doc->sources[0].map->sorted == NULL);
+
+  in = tsmd_input(doc, 1);
+  in[0] = 'c';
+  tsmd_edit(doc, 38, 39); // "[b]: /b" -> "[b]: /c"
+
+  const char *v2 = "- [ ] [a]: /1\n  [a]: /2\n  bodX\n\n[b]: /c\n\n[a] [b]\n";
+  len = 0;
+  for (const char *p = v2; *p; p++)
+    buf[len++] = (uint16_t)(unsigned char)*p;
+  set(fresh, buf, len);
+  semantic_equal(doc, fresh);
+  presentation_equal(doc, fresh);
+  tsmd_free(doc);
+  tsmd_free(fresh);
+}
+
 void test_cjk_terminal_dots(void);
 
 int main(void) {
   test_cjk_terminal_dots();
+  duplicate_ref_rescan();
   gfm_domains();
   long_fences();
   table_blocks();
