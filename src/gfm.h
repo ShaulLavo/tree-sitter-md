@@ -7,6 +7,6 @@ void gfm_split_table_cells(Document *d, TSNode row, Words *out);
 void gfm_leaf_table_cell(Document *d, uint32_t a, uint32_t b);
 bool gfm_blank_between(Document *d, uint32_t a, uint32_t b);
 TSNode gfm_task_marker(Document *d, TSNode item);
-TSNode gfm_task_content_paragraph(Document *d, TSNode item, TSNode task);
-bool gfm_task_has_content(Document *d, TSNode item, TSNode task);
+TSNode gfm_task_content_paragraph(Document *d, TSNode task);
+bool gfm_task_has_content(Document *d, TSNode task);
 #endif

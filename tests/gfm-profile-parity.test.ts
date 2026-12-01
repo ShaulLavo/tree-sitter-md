@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { init, Kind, MarkdownDocument } from '../js/index.js'
 
@@ -672,31 +673,69 @@ test('disabled GFM pipe table reclaims adjacent type 7 HTML and non-interrupting
   }
 })
 
-test('incremental edits toggling task content and pipe tables agree with fresh parse', () => {
-  for (const gfm of [false, true]) {
-    for (const math of [false, true]) {
-      const doc = new MarkdownDocument({ gfm, math })
-      const fresh = new MarkdownDocument({ gfm, math })
-      let text = '- [x]\n\n> a | *b*\n> - | -\n'
-      try {
-        doc.setText(text)
-        const edits: Array<[number, number, string]> = [
-          [5, 5, ' item'],
-          [5, 10, ''],
-          [text.length, text.length, '> c | d\n'],
-          [0, 0, '[x]: /u\n\n'],
-          [0, 9, ''],
-        ]
-        for (const [from, to, insert] of edits) {
-          doc.edit(from, to, insert)
-          text = text.slice(0, from) + insert + text.slice(to)
-          fresh.setText(text)
-          assert.deepEqual(readAll(doc, text), readAll(fresh, text))
-        }
-      } finally {
-        doc.dispose()
-        fresh.dispose()
-      }
+test('init rejects an incompatible older grammar version before calling its scanner', () => {
+  const script = `
+    import { Language } from 'web-tree-sitter';
+    import { init } from './js/index.js';
+    const stale = Object.create(Language.prototype);
+    Object.defineProperty(stale, 'metadata', { value: { major_version: 0, minor_version: 1, patch_version: 0 } });
+    try {
+      await init({ grammar: stale });
+      process.exit(2);
+    } catch (err) {
+      if (!String(err?.message).includes('incompatible grammar version')) process.exit(3);
     }
+  `
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: new URL('..', import.meta.url),
+    stdio: 'pipe',
+  })
+})
+
+test('CommonMark list item with many blank-separated paragraphs and no task marker stays fast and exact', () => {
+  const cmDoc = new MarkdownDocument({ gfm: false })
+  try {
+    const paragraphs = Array.from({ length: 500 }, (_, i) => `  para ${i}`).join('\n\n')
+    const source = `- first\n\n${paragraphs}\n`
+    cmDoc.setText(source)
+    const all = readRecords(cmDoc, source.length)
+    assert.equal(all.filter((r) => r.kind === Kind.Paragraph).length, 501)
+    assert.equal(all.filter((r) => r.kind === Kind.Task).length, 0)
+    const tail = readRecordsRange(cmDoc, source.length - 12, source.length - 1)
+    assert.equal(tail.filter((r) => r.kind === Kind.Paragraph).length, 1)
+  } finally {
+    cmDoc.dispose()
   }
 })
+
+for (const [gfm, math] of [
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true],
+] as const) {
+  test(`incremental edits toggling task content and pipe tables agree with fresh parse (gfm=${gfm}, math=${math})`, () => {
+    const doc = new MarkdownDocument({ gfm, math })
+    const fresh = new MarkdownDocument({ gfm, math })
+    let text = '- [x]\n\n> a | *b*\n> - | -\n'
+    try {
+      doc.setText(text)
+      const edits: Array<[number, number, string]> = [
+        [5, 5, ' item'],
+        [5, 10, ''],
+        [text.length, text.length, '> c | d\n'],
+        [0, 0, '[x]: /u\n\n'],
+        [0, 9, ''],
+      ]
+      for (const [from, to, insert] of edits) {
+        doc.edit(from, to, insert)
+        text = text.slice(0, from) + insert + text.slice(to)
+        fresh.setText(text)
+        assert.deepEqual(readAll(doc, text), readAll(fresh, text))
+      }
+    } finally {
+      doc.dispose()
+      fresh.dispose()
+    }
+  })
+}

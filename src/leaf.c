@@ -157,14 +157,6 @@ static uint32_t push_block_tail(Document *d, TSNode node, uint32_t from, bool *l
     push_lines(d, from, end(node), line_start);
   return end(node);
 }
-void leaf_build_plain_table(Document *d, TSNode node) {
-  leaf_clear(&d->leaf);
-  d->leaf.source = d->text;
-  d->leaf.source_end = end(node);
-  bool line_start = true;
-  push_block_tail(d, node, start(node), &line_start);
-  word(&d->leaf.starts, end(node));
-}
 TSNode leaf_literal_task_prefix(Document *d, TSNode paragraph) {
   TSNode parent = ts_node_parent(paragraph);
   if (d->gfm || !is(parent, d->ids.list_item))
@@ -172,7 +164,7 @@ TSNode leaf_literal_task_prefix(Document *d, TSNode paragraph) {
   TSNode task = gfm_task_marker(d, parent);
   if (ts_node_is_null(task))
     return (TSNode){0};
-  TSNode owner = gfm_task_content_paragraph(d, parent, task);
+  TSNode owner = gfm_task_content_paragraph(d, task);
   return !ts_node_is_null(owner) && ts_node_eq(owner, paragraph) ? task : (TSNode){0};
 }
 static void push_task_prefix(Document *d, TSNode paragraph, uint32_t limit, bool *line_start) {

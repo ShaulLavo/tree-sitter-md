@@ -96,31 +96,46 @@ bool gfm_blank_between(Document *d, uint32_t a, uint32_t b) {
   return lines > 1;
 }
 
+static bool is_list_marker(Document *d, TSNode n) {
+  for (uint32_t j = 0; j < 5; j++)
+    if (is(n, d->ids.list_markers[j]))
+      return true;
+  return false;
+}
+
 TSNode gfm_task_marker(Document *d, TSNode item) {
-  for (uint32_t i = 0; i < ts_node_named_child_count(item); i++) {
-    TSNode c = ts_node_named_child(item, i);
-    if (is(c, d->ids.task_checked) || is(c, d->ids.task_unchecked))
-      return c;
+  TSTreeCursor c = ts_tree_cursor_new(item);
+  TSNode result = {0};
+  if (ts_tree_cursor_goto_first_child(&c)) {
+    do {
+      TSNode ch = ts_tree_cursor_current_node(&c);
+      if (!ts_node_is_named(ch))
+        continue;
+      if (is(ch, d->ids.task_checked) || is(ch, d->ids.task_unchecked)) {
+        result = ch;
+        break;
+      }
+      if (!is(ch, d->ids.block_continuation) && !is_list_marker(d, ch))
+        break;
+    } while (ts_tree_cursor_goto_next_sibling(&c));
   }
-  return (TSNode){0};
+  ts_tree_cursor_delete(&c);
+  return result;
 }
 
-TSNode gfm_task_content_paragraph(Document *d, TSNode item, TSNode task) {
-  TSNode para = {0};
-  for (uint32_t i = 0; i < ts_node_named_child_count(item); i++) {
-    TSNode c = ts_node_named_child(item, i);
-    if (is(c, d->ids.paragraph)) {
-      para = c;
-      break;
-    }
-  }
-  if (ts_node_is_null(para))
+TSNode gfm_task_content_paragraph(Document *d, TSNode task) {
+  if (ts_node_is_null(task))
     return (TSNode){0};
-  if (!ts_node_is_null(task) && gfm_blank_between(d, end(task), start(para)))
+  TSNode next = ts_node_next_named_sibling(task);
+  while (!ts_node_is_null(next) && is(next, d->ids.block_continuation))
+    next = ts_node_next_named_sibling(next);
+  if (!is(next, d->ids.paragraph))
     return (TSNode){0};
-  return para;
+  if (gfm_blank_between(d, end(task), start(next)))
+    return (TSNode){0};
+  return next;
 }
 
-bool gfm_task_has_content(Document *d, TSNode item, TSNode task) {
-  return !ts_node_is_null(gfm_task_content_paragraph(d, item, task));
+bool gfm_task_has_content(Document *d, TSNode task) {
+  return !ts_node_is_null(gfm_task_content_paragraph(d, task));
 }

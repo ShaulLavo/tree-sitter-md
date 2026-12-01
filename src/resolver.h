@@ -88,7 +88,7 @@ enum {
   TABLE_DELIMITER_ROW,
   LINK_TEXT
 };
-enum { PARAGRAPH, SETEXT, ATX, TABLE_LEAF, PLAIN_TABLE_LEAF, STANDALONE_TASK_LEAF };
+enum { PARAGRAPH, SETEXT, ATX, TABLE_LEAF, STANDALONE_TASK_LEAF };
 void reserve(void **p, uint32_t *cap, uint32_t n, size_t size);
 void word(Words *v, uint32_t x);
 void record(Words *v, uint32_t a, uint32_t b, uint32_t kind, uint32_t extra);
@@ -99,7 +99,6 @@ uint32_t list_item_indent(Document *d, TSNode item);
 uint32_t leaf_definition_padding(Document *d, TSNode paragraph);
 TSNode leaf_literal_task_prefix(Document *d, TSNode paragraph);
 void leaf_build(Document *d, TSNode node, int kind);
-void leaf_build_plain_table(Document *d, TSNode node);
 void leaf_single(Document *d, uint32_t a, uint32_t b);
 uint32_t strip_definitions(Leaf *leaf, cmark_reference_map *map, Words *records);
 void inline_resolve(Leaf *leaf, int kind, bool gfm, bool cjk, bool math, cmark_reference_map *defs, Words *out,

@@ -139,11 +139,6 @@ static void build_leaf_items(Document *d, TSNode node, int kind, Cache *e) {
     table(d, node, &e->items, &e->deps);
     return;
   }
-  if (kind == PLAIN_TABLE_LEAF) {
-    leaf_build_plain_table(d, node);
-    inline_resolve(&d->leaf, PARAGRAPH, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->deps);
-    return;
-  }
   if (kind == STANDALONE_TASK_LEAF) {
     leaf_single(d, start(node), end(node));
     inline_resolve(&d->leaf, PARAGRAPH, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->deps);
@@ -340,24 +335,21 @@ static void emit_fence_marks(Document *d, TSNode n) {
       record(&d->out, start(c), end(c), FENCE_MARK, 0);
   }
 }
-static void emit_continuation_marks(Document *d, TSNode n, uint32_t limit) {
-  if (start(n) >= limit)
-    return;
+static void emit_continuation_marks(Document *d, TSNode n) {
   if (is(n, d->ids.block_continuation)) {
-    uint32_t stop = end(n) < limit ? end(n) : limit;
-    for (uint32_t at = start(n); at < stop; at++)
+    for (uint32_t at = start(n); at < end(n); at++)
       if (d->text[at] == '>')
         record(&d->out, at, at + 1, QUOTE_MARK, 0);
     return;
   }
   for (uint32_t j = 0; j < ts_node_named_child_count(n); j++)
-    emit_continuation_marks(d, ts_node_named_child(n, j), limit);
+    emit_continuation_marks(d, ts_node_named_child(n, j));
 }
 static void emit_nested_quote_marks(Document *d, TSNode n) {
   for (TSNode parent = ts_node_parent(n); !ts_node_is_null(parent); parent = ts_node_parent(parent)) {
     if (!is(parent, d->ids.block_quote))
       continue;
-    emit_continuation_marks(d, n, end(n));
+    emit_continuation_marks(d, n);
     return;
   }
 }
@@ -408,10 +400,6 @@ static bool emit(Document *d, TSNode n) {
   }
   if (id == i->pipe_table) {
     emit_nested_quote_marks(d, n);
-    if (!d->gfm) {
-      resolve_leaf(d, n, PLAIN_TABLE_LEAF);
-      return false;
-    }
     TSNode delim = child(n, i->pipe_table_delimiter_row);
     if (!ts_node_is_null(delim))
       record(&d->out, start(delim), end(delim), TABLE_DELIMITER_ROW, 0);
@@ -446,7 +434,7 @@ static bool emit(Document *d, TSNode n) {
     return true;
   }
   if (id == i->block_continuation) {
-    emit_continuation_marks(d, n, e);
+    emit_continuation_marks(d, n);
     return false;
   }
   if (id == i->block_quote_marker) {
@@ -469,7 +457,7 @@ static bool emit(Document *d, TSNode n) {
     }
   if (id == i->task_checked || id == i->task_unchecked) {
     TSNode parent = ts_node_parent(n);
-    bool has_content = is(parent, i->list_item) && gfm_task_has_content(d, parent, n);
+    bool has_content = is(parent, i->list_item) && gfm_task_has_content(d, n);
     if (d->gfm && has_content) {
       record(&d->out, s, e, TASK, id == i->task_checked);
       return false;
@@ -523,7 +511,7 @@ static void emit_skipped_task_paragraph(Document *d, TSNode parent, TSNode ch, u
   TSNode task = gfm_task_marker(d, parent);
   if (ts_node_is_null(task) || start(task) >= to)
     return;
-  TSNode para = gfm_task_content_paragraph(d, parent, task);
+  TSNode para = gfm_task_content_paragraph(d, task);
   if (ts_node_is_null(para) || end(para) <= from || start(ch) > start(para))
     return;
   emit_nested_quote_marks(d, para);
@@ -599,6 +587,13 @@ static uint32_t metadata_end(Document *d) {
       return row + 1 < d->lines.n ? d->lines.v[row + 1] : d->len;
   return 0;
 }
+static bool language_supports_table_profile(const TSLanguage *language) {
+  if (!language || language->abi_version < 15)
+    return false;
+  if (!language->external_scanner.create || !language->external_scanner.deserialize)
+    return false;
+  return language->metadata.major_version > 0 || language->metadata.minor_version >= 2;
+}
 static const TSLanguage *pending_cm_language = NULL;
 static void *cm_scanner_create(void) {
   const TSLanguage *orig = pending_cm_language;
@@ -628,20 +623,19 @@ static TSTree *parse(Document *d, TSTree *old) {
 }
 // `language` is the markdown grammar the host loaded (web-tree-sitter's Language[0]).
 Document *tsmd_new(uint32_t gfm, const TSLanguage *language) {
+  if (!language_supports_table_profile(language))
+    return NULL;
   Document *d = calloc(1, sizeof(*d));
   d->parser = ts_parser_new();
   d->base_language = language;
-  if (language->external_scanner.create && language->external_scanner.deserialize) {
-    d->cm_language = *language;
-    d->cm_language.external_scanner.create = cm_scanner_create;
-  }
+  d->cm_language = *language;
+  d->cm_language.external_scanner.create = cm_scanner_create;
   d->ids = make_ids(language);
   d->gfm = (gfm & 1) != 0;
   d->frontmatter = (gfm & 2) != 0;
   d->cjk = (gfm & 4) != 0;
   d->math = (gfm & 8) != 0;
-  ts_parser_set_language(
-      d->parser, (!d->gfm && d->cm_language.external_scanner.create) ? &d->cm_language : language);
+  ts_parser_set_language(d->parser, d->gfm ? language : &d->cm_language);
   d->cache = calloc(CACHE_BUCKETS, sizeof(Cache *));
   d->defs = cmark_reference_map_new(cmark_get_default_mem_allocator());
   word(&d->lines, 0);

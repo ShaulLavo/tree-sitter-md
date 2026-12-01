@@ -550,11 +550,6 @@ static void paragraph(Semantic *s, TSNode n, bool *first) {
   }
   paragraph_part(s, l, from, l->n, first);
 }
-static void plain_table(Semantic *s, TSNode n) {
-  leaf_build_plain_table(s->d, n);
-  begin(s, "paragraph", start(n), content_end(s->d, n));
-  child_array(s, "children"); parse_inlines(s, &s->d->leaf, 0); child_array_end(s);
-}
 static void heading(Semantic *s, TSNode n, bool setext) {
   uint32_t level = 2; TSNode content = n;
   if (setext) {
@@ -1201,7 +1196,7 @@ static void item(Semantic *s, TSNode n) {
   put(s, container_spread(s, n) ? ",\"spread\":true" : ",\"spread\":false");
   put(s, ",\"checked\":");
   TSNode task = gfm_task_marker(d, n);
-  bool has_content = gfm_task_has_content(d, n, task);
+  bool has_content = gfm_task_has_content(d, task);
   if (d->gfm && has_content && is(task, d->ids.task_checked)) put(s, "true");
   else if (d->gfm && has_content && is(task, d->ids.task_unchecked)) put(s, "false");
   else put(s, "null");
@@ -1328,7 +1323,7 @@ static __attribute__((noinline)) void block_leaf(Semantic *s, TSNode n, bool *fi
   if (id == i->atx_heading || id == i->setext_heading) { heading(s, n, id == i->setext_heading); return; }
   if (id == i->fenced_code_block || id == i->indented_code_block) { code(s, n, id == i->fenced_code_block); return; }
   if (id == i->html_block) { html(s, n); return; }
-  if (id == i->pipe_table) { if (d->gfm) table(s, n); else plain_table(s, n); return; }
+  if (id == i->pipe_table) { table(s, n); return; }
   begin(s, "thematicBreak", start(n), content_end(d, n)); put(s, "}");
 }
 static void block(Semantic *s, TSNode n, bool *first) {
