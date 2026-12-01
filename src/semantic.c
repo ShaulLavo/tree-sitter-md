@@ -381,7 +381,7 @@ static void decoded_part(cmark_strbuf *out, Leaf *l, cmark_node *first, cmark_no
   }
 }
 static void text_part(Semantic *s, Leaf *l, cmark_node *first, cmark_node *last,
-                      uint32_t offset, uint32_t a, uint32_t b, bool link, bool is_email,
+                      uint32_t offset, uint32_t a, uint32_t b, bool link, bool implicit_mailto,
                       bool *first_out) {
   if (a >= b) return;
   cmark_strbuf value = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
@@ -397,14 +397,14 @@ static void text_part(Semantic *s, Leaf *l, cmark_node *first, cmark_node *last,
   }
   begin(s, "link", start_pos, end_pos); put(s, ",\"url\":");
   cmark_strbuf url = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
-  if (is_email) cmark_strbuf_puts(&url, "mailto:");
+  if (implicit_mailto) cmark_strbuf_puts(&url, "mailto:");
   else if (value.size >= 4 && !strncasecmp((char *)value.ptr, "www.", 4)) cmark_strbuf_puts(&url, "http://");
   cmark_strbuf_put(&url, value.ptr, value.size); string(s, url.ptr, url.size);
   put(s, ",\"origin\":\"gfm-autolink\",\"sourceValue\":");
   literal_string(s, (unsigned char *)l->text + offset + a, b - a, start_pos, end_pos);
   cmark_strbuf_clear(&url);
   const unsigned char *source = (unsigned char *)l->text + offset + a;
-  if (is_email) cmark_strbuf_puts(&url, "mailto:");
+  if (implicit_mailto) cmark_strbuf_puts(&url, "mailto:");
   else if (b - a >= 4 && !strncasecmp((char *)source, "www.", 4)) cmark_strbuf_puts(&url, "http://");
   cmark_strbuf_put(&url, source, b - a);
   put(s, ",\"sourceUrl\":"); literal_string(s, url.ptr, url.size, start_pos, end_pos);

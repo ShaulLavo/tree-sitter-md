@@ -5,34 +5,62 @@ import type { SemanticBlock, SemanticInline } from '../js/semantic.js'
 
 await init()
 
-function collectSemanticLinks(blocks: readonly SemanticBlock[]): { start: number; end: number; url: string }[] {
-  const found: { start: number; end: number; url: string }[] = []
-  const visitInlines = (inlines: readonly SemanticInline[]) => {
-    for (const node of inlines) {
-      if (node.type === 'link') {
-        found.push({ start: node.range.start, end: node.range.end, url: node.url })
-      }
-      if ('children' in node && Array.isArray(node.children)) {
-        visitInlines(node.children as readonly SemanticInline[])
-      }
+type SemanticLinkRecord = {
+  readonly start: number
+  readonly end: number
+  readonly url: string
+  readonly sourceUrl?: string
+}
+
+type SemanticTableRow = { readonly cells: readonly { readonly children: readonly SemanticInline[] }[] }
+
+function visitSemanticInlines(inlines: readonly SemanticInline[], found: SemanticLinkRecord[]): void {
+  for (const node of inlines) {
+    if (node.type === 'link') {
+      found.push({
+        start: node.range.start,
+        end: node.range.end,
+        url: node.url,
+        sourceUrl: 'sourceUrl' in node ? node.sourceUrl : undefined,
+      })
+    }
+    if ('children' in node && Array.isArray(node.children)) {
+      visitSemanticInlines(node.children as readonly SemanticInline[], found)
     }
   }
-  const visitTable = (rows: readonly { readonly cells: readonly { readonly children: readonly SemanticInline[] }[] }[]) => {
-    for (const row of rows) {
-      for (const cell of row.cells) visitInlines(cell.children)
+}
+
+function visitSemanticTable(rows: readonly SemanticTableRow[], found: SemanticLinkRecord[]): void {
+  for (const row of rows) {
+    for (const cell of row.cells) visitSemanticInlines(cell.children, found)
+  }
+}
+
+function visitSemanticBlocks(list: readonly SemanticBlock[], found: SemanticLinkRecord[]): void {
+  for (const block of list) {
+    if (block.type === 'paragraph' || block.type === 'heading') {
+      visitSemanticInlines(block.children, found)
+    } else if (block.type === 'quote' || block.type === 'footnoteDefinition') {
+      visitSemanticBlocks(block.children, found)
+    } else if (block.type === 'list') {
+      for (const item of block.items) visitSemanticBlocks(item.children, found)
+    } else if (block.type === 'table') {
+      visitSemanticTable(block.rows, found)
     }
   }
-  const visitBlocks = (list: readonly SemanticBlock[]) => {
-    for (const block of list) {
-      if (block.type === 'paragraph' || block.type === 'heading') visitInlines(block.children)
-      else if (block.type === 'quote' || block.type === 'footnoteDefinition') visitBlocks(block.children)
-      else if (block.type === 'list') {
-        for (const item of block.items) visitBlocks(item.children)
-      } else if (block.type === 'table') visitTable(block.rows)
-    }
-  }
-  visitBlocks(blocks)
+}
+
+function collectSemanticLinks(blocks: readonly SemanticBlock[]): SemanticLinkRecord[] {
+  const found: SemanticLinkRecord[] = []
+  visitSemanticBlocks(blocks, found)
   return found
+}
+
+function hasHighlightCapture(hl: Uint32Array, start: number, end: number, captureId: number): boolean {
+  for (let i = 0; i < hl.length; i += 3) {
+    if (hl[i] === start && hl[i + 1] === end && hl[i + 2] === captureId) return true
+  }
+  return false
 }
 
 function decorationsByKind(records: Uint32Array, kind: number): { start: number; end: number }[] {
@@ -48,7 +76,7 @@ function assertLinksMatchSemantics(doc: MarkdownDocument, text: string): LinkTar
   const expected = collectSemanticLinks(doc.semantics().root.children)
   assert.deepEqual(
     targets.map(({ start, end, url }) => ({ start, end, url })),
-    expected,
+    expected.map(({ start, end, url }) => ({ start, end, url })),
   )
   return targets
 }
@@ -163,14 +191,10 @@ test('linkTargets resolves all native link producers, label spans, Kind.LinkText
     const hl = doc.highlights(0, text.length)
     const urlCaptureId = CAPTURES.indexOf('text.uri')
     for (const hit of [tokUrl, tokWww, mailHit, fbWww, angleUrl, angleMail]) {
-      let matched = false
-      for (let i = 0; i < hl.length; i += 3) {
-        if (hl[i] === hit.start && hl[i + 1] === hit.end && hl[i + 2] === urlCaptureId) {
-          matched = true
-          break
-        }
-      }
-      assert.ok(matched, `expected text.uri capture for ${text.slice(hit.start, hit.end)}`)
+      assert.ok(
+        hasHighlightCapture(hl, hit.start, hit.end, urlCaptureId),
+        `expected text.uri capture for ${text.slice(hit.start, hit.end)}`,
+      )
     }
   } finally {
     doc.dispose()
@@ -283,9 +307,10 @@ test('linkTargets strictly scopes to [from, to), validates bounds, and stays O(v
   }
 })
 
-test('linkTargets preserves email vs www classification, leading U+FEFF, and linear scaling on fallback autolinks', () => {
+test('linkTargets preserves email vs www classification, explicit schemes, leading U+FEFF, and linear scaling', () => {
   const edgeText = [
     'Contact: #www.alice@example.com',
+    'Explicit: mailto:one@example.org xmpp:two@example.org/resource mailto:www.alice@example.com',
     'User path: (www.example.com/@alice) and www.example.com/@bob',
     'BOM url: [x](<&#xFEFF;abc>)',
   ].join('\n\n')
@@ -298,9 +323,24 @@ test('linkTargets preserves email vs www classification, leading U+FEFF, and lin
       targets.map((t) => t.url),
       [
         'mailto:www.alice@example.com',
+        'mailto:one@example.org',
+        'xmpp:two@example.org/resource',
+        'mailto:www.alice@example.com',
         'http://www.example.com/@alice',
         'http://www.example.com/@bob',
         '\ufeffabc',
+      ],
+    )
+    const semanticLinks = collectSemanticLinks(doc.semantics().root.children)
+    assert.deepEqual(
+      semanticLinks.slice(0, 6).map((l) => l.sourceUrl),
+      [
+        'mailto:www.alice@example.com',
+        'mailto:one@example.org',
+        'xmpp:two@example.org/resource',
+        'mailto:www.alice@example.com',
+        'http://www.example.com/@alice',
+        'http://www.example.com/@bob',
       ],
     )
 

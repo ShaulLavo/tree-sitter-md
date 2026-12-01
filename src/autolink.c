@@ -226,7 +226,8 @@ static bool email_protocol(uint8_t *data, size_t at, const char *protocol) {
     return false;
   return at == n || !cmark_isalnum(data[at - n - 1]);
 }
-static size_t email_end(uint8_t *data, size_t size, size_t at, size_t lower, size_t *begin) {
+static size_t email_end(uint8_t *data, size_t size, size_t at, size_t lower, size_t *begin,
+                        bool *has_scheme) {
   size_t a = at, b = at + 1, dots = 0;
   while (a > lower) {
     if (cmark_isalnum(data[a - 1]) || strchr(".+-_", data[a - 1])) {
@@ -243,9 +244,10 @@ static size_t email_end(uint8_t *data, size_t size, size_t at, size_t lower, siz
   if (a == at || (a > 0 && data[a - 1] == '/'))
     return 0;
   bool xmpp = email_protocol(data, a, "xmpp:");
+  bool mailto = !xmpp && email_protocol(data, a, "mailto:");
   if (xmpp)
     a -= 5;
-  else if (email_protocol(data, a, "mailto:"))
+  else if (mailto)
     a -= 7;
   while (b < size) {
     uint8_t c = data[b];
@@ -262,6 +264,7 @@ static size_t email_end(uint8_t *data, size_t size, size_t at, size_t lower, siz
   if (!dots || b <= at + 1 || !cmark_isalpha(data[b - 1]))
     return 0;
   *begin = a;
+  *has_scheme = xmpp || mailto;
   return b;
 }
 static size_t cjk_autolink_end(const uint8_t *data, size_t a, size_t b) {
@@ -348,10 +351,14 @@ void autolinks(Leaf *l, uint32_t a, uint32_t b, Words *out, bool cjk) {
   size_t size = b - a, consumed = 0;
   for (size_t i = 0; i < size; i++) {
     size_t begin = i, finish = 0;
-    if (data[i] == '@')
-      finish = email_end(data, size, i, consumed, &begin);
-    if (data[i] != '@')
+    bool has_scheme = false;
+    bool implicit_mailto = false;
+    if (data[i] == '@') {
+      finish = email_end(data, size, i, consumed, &begin, &has_scheme);
+      implicit_mailto = !has_scheme;
+    } else {
       autolink_match(data, size, i, &begin, &finish, cjk, true);
+    }
     if (!finish)
       continue;
     size_t reach = trailing_dot_host(data, i, finish) ? url_extent(data, size, begin, finish, cjk) : finish;
@@ -359,7 +366,7 @@ void autolinks(Leaf *l, uint32_t a, uint32_t b, Words *out, bool cjk) {
       continue;
     if (finish <= begin)
       continue;
-    record(out, l->starts.v[a + begin], l->ends.v[a + finish - 1], A, data[i] == '@');
+    record(out, l->starts.v[a + begin], l->ends.v[a + finish - 1], A, implicit_mailto);
     consumed = finish;
     i = finish - 1;
   }

@@ -521,7 +521,7 @@ static void decode_text_node_slice(cmark_strbuf *out, const Leaf *l, const cmark
 }
 static void emit_autolink_target(const Leaf *leaf, TextCursor *cursor, cmark_node *last,
                                  uint32_t offset, uint32_t x, uint32_t y, uint32_t s, uint32_t e,
-                                 bool is_email, LinkTargets *links) {
+                                 bool implicit_mailto, LinkTargets *links) {
   if (!links)
     return;
   cmark_node *cur = cursor->node;
@@ -542,7 +542,7 @@ static void emit_autolink_target(const Leaf *leaf, TextCursor *cursor, cmark_nod
       break;
   }
   cmark_strbuf url = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
-  if (is_email)
+  if (implicit_mailto)
     cmark_strbuf_puts(&url, "mailto:");
   else if (value.size >= 4 && !strncasecmp((const char *)value.ptr, "www.", 4))
     cmark_strbuf_puts(&url, "http://");
@@ -564,7 +564,7 @@ static cmark_node *text_run(Leaf *leaf, cmark_node *n, uint32_t offset, Words *o
   uint32_t at = a;
   for (uint32_t i = 0; i < found.n; i += 4) {
     uint32_t s = found.v[i], e = found.v[i + 1];
-    bool is_email = found.v[i + 3] != 0;
+    bool implicit_mailto = found.v[i + 3] != 0;
     record(out, s, e, A, 0);
     record(out, s, e, LINK_TEXT, 0);
     while (at < b && leaf->starts.v[offset + at] < s)
@@ -572,7 +572,7 @@ static cmark_node *text_run(Leaf *leaf, cmark_node *n, uint32_t offset, Words *o
     uint32_t x = at, y = at;
     while (y < b && leaf->ends.v[offset + y] <= e)
       y++;
-    emit_autolink_target(leaf, &cursor, n, offset, x, y, s, e, is_email, links);
+    emit_autolink_target(leaf, &cursor, n, offset, x, y, s, e, implicit_mailto, links);
     at = y;
   }
   free(found.v);
