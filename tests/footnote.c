@@ -57,11 +57,11 @@ static void physical_table_body(Document *document, Footnotes *notes, const char
   const Footnote *note = footnotes_at(notes, 0);
   assert(note && note->body->len == strlen(body));
   for (uint32_t i = 0; i < document->len; i++)
-    assert(document->source[i] == (unsigned char)source[i]);
+    assert(text_raw_at(document, i) == (unsigned char)source[i]);
   for (uint32_t i = 0; i < note->body->len; i++) {
-    assert(note->body->text[i] == (unsigned char)body[i]);
+    assert(text_at(note->body, i) == (unsigned char)body[i]);
     assert(note->ends.v[i] == note->starts.v[i] + 1);
-    assert(document->source[note->starts.v[i]] == note->body->text[i]);
+    assert(text_raw_at(document, note->starts.v[i]) == text_at(note->body, i));
   }
   uint32_t first = body[0] == '\r' && body[1] == '\n' ? 2 : 1;
   assert(note->starts.v[first] == header);
@@ -77,9 +77,9 @@ static void canonical_continuation(Document *document, Footnotes *notes, const c
   const Footnote *note = footnotes_at(notes, 0);
   assert(note->body->len == strlen(body));
   for (uint32_t i = 0; i < note->body->len; i++)
-    assert(note->body->text[i] == (unsigned char)body[i]);
+    assert(text_at(note->body, i) == (unsigned char)body[i]);
   uint32_t line = 0;
-  while (line < note->body->len && note->body->text[line] != '\n') line++;
+  while (line < note->body->len && text_at(note->body, line) != '\n') line++;
   assert(line < note->body->len);
   assert(footnote_lazy_continuation(note->body, line + 1) == lazy);
   uint32_t literal = (uint32_t)(strchr(body, '`') - body);
@@ -116,7 +116,7 @@ int main(void) {
   assert(first && first->body_end > first->body_start + 5);
   assert(first->body->len == strlen("first\nmore\n\n"));
   for (uint32_t i = 0; i < first->body->len; i++)
-    assert(first->body->text[i] == document->text[first->starts.v[i]]);
+    assert(text_at(first->body, i) == text_at(document, first->starts.v[i]));
   set_text(document, "[^a]: first\n\n    - one\n    - two\n\n    last\n\nend");
   footnotes_scan(footnotes);
   first = footnotes_at(footnotes, 0);
@@ -192,7 +192,7 @@ int main(void) {
   assert(footnotes->count == 1);
   first = footnotes_lookup(footnotes, (const unsigned char *)"\xc3\xa4", 2);
   assert(first && first->identifier_len == 2);
-  assert(first->body->text[0] == 0xd83d && first->body->text[1] == 0xde00);
+  assert(text_at(first->body, 0) == 0xd83d && text_at(first->body, 1) == 0xde00);
   assert(first->starts.v[0] == 6 && first->ends.v[1] == 8);
   physical_table_body(document, footnotes,
     "x[^a]\n\n[^a]:\n    | a | b |\n    |---|---|\n      | c |",

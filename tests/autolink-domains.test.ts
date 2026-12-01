@@ -5,7 +5,7 @@ import { init, MarkdownDocument, Kind } from '../js/index.js'
 import type { SemanticRoot, SemanticBlock, SemanticInline, SemanticListItem, SemanticTableRow, SemanticTableCell,
   PresentationRoot, PresentationBlock, PresentationInline, PresentationListItem, PresentationTableRow, PresentationTableCell } from '../js/semantic.js'
 
-await init()
+await init({ math: true })
 
 type Node = SemanticRoot | SemanticBlock | SemanticInline | SemanticListItem | SemanticTableRow | SemanticTableCell
   | PresentationRoot | PresentationBlock | PresentationInline | PresentationListItem | PresentationTableRow | PresentationTableCell

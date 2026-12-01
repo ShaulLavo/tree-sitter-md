@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { init, MarkdownDocument } from '../js/index.js'
-import { decodeSemanticRoot } from '../js/semantic.js'
+import { decodeSemanticRoot } from './semantic-validator.mjs'
 
-await init()
+await init({ math: true })
 
 function read(source, input, options) {
   const document = new MarkdownDocument(options)

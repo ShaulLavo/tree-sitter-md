@@ -609,7 +609,7 @@ static uint32_t cjk_category(int32_t scalar) {
 static int32_t source_neighbor(subject *subj, int32_t scalar, bufsize_t at) {
   if (scalar != 0xfffd || !subj->source)
     return scalar;
-  uint16_t unit = subj->source->utf16[subj->source->starts[at]];
+  uint16_t unit = subj->source->at(subj->source->ctx, subj->source->starts[at]);
   return unit >= 0xd800 && unit < 0xe000 ? unit : scalar;
 }
 
@@ -1414,82 +1414,6 @@ noMatch:
   return 0;
 }
 
-static bufsize_t manual_scan_link_url_2(cmark_chunk *input, bufsize_t offset,
-                                        cmark_chunk *output, bool *incomplete) {
-  bufsize_t i = offset;
-  size_t nb_p = 0;
-
-  while (i < input->len) {
-    if (input->data[i] == '\\' &&
-        i + 1 < input-> len &&
-        cmark_ispunct(input->data[i+1]))
-      i += 2;
-    else if (input->data[i] == '(') {
-      ++nb_p;
-      ++i;
-      if (nb_p > 32)
-        return -1;
-    } else if (input->data[i] == ')') {
-      if (nb_p == 0)
-        break;
-      --nb_p;
-      ++i;
-    } else if (cmark_isspace(input->data[i])) {
-      if (i == offset) {
-        return -1;
-      }
-      break;
-    } else {
-      ++i;
-    }
-  }
-
-  if (nb_p != 0) {
-    if (incomplete) *incomplete = i == input->len;
-    return -1;
-  }
-
-  {
-    cmark_chunk result = {input->data + offset, i - offset};
-    *output = result;
-  }
-  return i - offset;
-}
-
-static bufsize_t manual_scan_link_url(cmark_chunk *input, bufsize_t offset,
-                                      cmark_chunk *output, bool *incomplete) {
-  bufsize_t i = offset;
-  if (incomplete) *incomplete = false;
-
-  if (i < input->len && input->data[i] == '<') {
-    ++i;
-    while (i < input->len) {
-      if (input->data[i] == '>') {
-        ++i;
-        break;
-      } else if (input->data[i] == '\\')
-        i += 2;
-      else if (input->data[i] == '\n' || input->data[i] == '<')
-        return -1;
-      else
-        ++i;
-    }
-  } else {
-    return manual_scan_link_url_2(input, offset, output, incomplete);
-  }
-
-  if (i > input->len || input->data[i - 1] != '>') {
-    if (incomplete) *incomplete = true;
-    return -1;
-  }
-
-  {
-    cmark_chunk result = {input->data + offset + 1, i - 2 - offset};
-    *output = result;
-  }
-  return i - offset;
-}
-
 static bool unfinished_link_title(subject *subj, bufsize_t from) {
   unsigned char opening = peek_at(subj, from);
   if (opening != '\'' && opening != '"' && opening != '(')
@@ -1635,7 +1559,7 @@ static cmark_node *handle_close_bracket(subject *subj) {
   // First, look for an inline link.
   if (peek_char(subj) == '(' &&
       ((sps = scan_spacechars(&subj->input, subj->pos + 1)) > -1) &&
-      ((n = manual_scan_link_url(&subj->input, subj->pos + 1 + sps,
+      ((n = cmark_manual_scan_link_url(&subj->input, subj->pos + 1 + sps,
                                  &url_chunk, &incomplete_url)) > -1)) {
 
     // try to parse an explicit link:
@@ -2069,89 +1993,11 @@ void cmark_parse_inlines(cmark_mem *mem, cmark_node *parent,
   mem->free(subj.math_runs);
 }
 
-// Parse zero or more space characters, including at most one newline.
-static void spnl(subject *subj) {
-  skip_spaces(subj);
-  if (skip_line_end(subj)) {
-    skip_spaces(subj);
-  }
-}
-
-// Parse reference.  Assumes string begins with '[' character.
-// Modify refmap if a reference is encountered.
-// Return 0 if no reference found, otherwise position of subject
-// after reference is parsed.
-static bufsize_t parse_reference(cmark_chunk *input, cmark_chunk *lab,
-                                cmark_chunk *url, cmark_chunk *title, bufsize_t *title_start) {
-  subject subj;
-
-
-  bufsize_t matchlen = 0;
-  bufsize_t beforetitle;
-
-  subject_from_buf(NULL, -1, 0, &subj, input, NULL);
-
-  // parse label:
-  if (!link_label(&subj, lab) || lab->len == 0)
-    return 0;
-
-  // colon:
-  if (peek_char(&subj) == ':') {
-    advance(&subj);
-  } else {
-    return 0;
-  }
-
-  // parse link url:
-  spnl(&subj);
-  if ((matchlen = manual_scan_link_url(&subj.input, subj.pos, url, NULL)) > 0) {
-    subj.pos += matchlen;
-  } else {
-    return 0;
-  }
-
-  // parse optional link_title
-  beforetitle = subj.pos;
-  spnl(&subj);
-  if (title_start && subj.pos > beforetitle &&
-      (peek_char(&subj) == '\'' || peek_char(&subj) == '"' || peek_char(&subj) == '('))
-    *title_start = subj.pos;
-  matchlen = subj.pos == beforetitle ? 0 : scan_link_title(&subj.input, subj.pos);
-  if (matchlen) {
-    *title = cmark_chunk_dup(&subj.input, subj.pos, matchlen);
-    subj.pos += matchlen;
-  } else {
-    subj.pos = beforetitle;
-    *title = cmark_chunk_literal("");
-  }
-
-  // parse final spaces and newline:
-  skip_spaces(&subj);
-  if (!skip_line_end(&subj) && !is_eof(&subj)) {
-    if (matchlen) { // try rewinding before title
-      subj.pos = beforetitle;
-      skip_spaces(&subj);
-      if (!skip_line_end(&subj) && !is_eof(&subj)) {
-        return 0;
-      }
-    } else {
-      return 0;
-    }
-  }
-  return subj.pos;
-}
-
-bufsize_t cmark_reference_definition_length(cmark_chunk *input, bufsize_t *title_start) {
-  cmark_chunk label, url, title;
-  *title_start = -1;
-  return parse_reference(input, &label, &url, &title, title_start);
-}
-
 bufsize_t cmark_parse_reference_inline(cmark_mem *mem, cmark_chunk *input,
                                      cmark_reference_map *refmap) {
   (void)mem;
   cmark_chunk label, url, title;
-  bufsize_t length = parse_reference(input, &label, &url, &title, NULL);
+  bufsize_t length = cmark_parse_reference_parts(input, &label, &url, &title, NULL);
   if (length)
     cmark_reference_create(refmap, &label, &url, &title);
   return length;

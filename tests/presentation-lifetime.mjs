@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { init, MarkdownDocument } from '../js/index.js'
 import { lifetimeBounds, runPresentationLifetimes } from './streaming/lifetime.mjs'
 
-await init()
+await init({ math: true })
 
 test('caller input modes, retained snapshots and independent documents survive edits and disposal', () => {
   const result = runPresentationLifetimes({ MarkdownDocument, equal: assert.deepEqual, assert: assert.ok })

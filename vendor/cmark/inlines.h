@@ -31,7 +31,8 @@ typedef struct {
 } cmark_reference_uses;
 
 typedef struct {
-  const uint16_t *utf16;
+  uint16_t (*at)(const void *ctx, uint32_t offset);
+  const void *ctx;
   const uint32_t *starts;
 } cmark_inline_source;
 
@@ -40,6 +41,11 @@ void cmark_parse_inlines(cmark_mem *mem, cmark_node *parent,
                          cmark_reference_map *refmap, int options,
                          cmark_reference_uses *uses, const cmark_inline_source *source);
 
+bufsize_t cmark_manual_scan_link_url(const cmark_chunk *input, bufsize_t offset,
+                                     cmark_chunk *output, bool *incomplete);
+bufsize_t cmark_parse_reference_parts(cmark_chunk *input, cmark_chunk *lab,
+                                      cmark_chunk *url, cmark_chunk *title,
+                                      bufsize_t *title_start);
 bufsize_t cmark_reference_definition_length(cmark_chunk *input, bufsize_t *title_start);
 
 bufsize_t cmark_parse_reference_inline(cmark_mem *mem, cmark_chunk *input,

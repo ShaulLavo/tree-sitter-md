@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { init, MarkdownDocument, memoryBytes } from '../js/index.js'
 
-await init()
+await init({ math: true })
 
 function snapshot(document, input = 'open') {
   return document.presentation({ input })

@@ -7,7 +7,7 @@ import { runStreamingQualification } from '../tests/streaming/qualification.mjs'
 
 assert.equal(manifest.fixtures.length, 33, 'qualification requires all 33 original fixtures')
 assert.equal(manifest.fixtures.reduce((total, fixture) => total + fixture.checkpoints.length, 0), 76, 'qualification requires every independently authored checkpoint')
-await init()
+await init({ math: true })
 const corpus = loadQualificationCorpus()
 const report = runStreamingQualification(MarkdownDocument, manifest, { corpus })
 report.artifacts = streamingArtifacts()

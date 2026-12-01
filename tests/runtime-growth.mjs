@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { heap, Language, Parser } from 'web-tree-sitter'
 import { init, Kind, MarkdownDocument, memoryBytes } from '../js/index.js'
 
-await init()
+await init({ math: true })
 
 test('the host parser and both Markdown profiles initialize on the current runtime', t => {
   const parser = new Parser()

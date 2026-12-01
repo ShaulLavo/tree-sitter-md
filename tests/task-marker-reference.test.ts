@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { init, MarkdownDocument } from '../js/index.js'
 
-await init()
+await init({ math: true })
 
 type Node = Record<string, unknown>
 

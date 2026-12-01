@@ -6,7 +6,7 @@ import { init, MarkdownDocument } from '../js/index.js'
 import type { SemanticBlock, SemanticListItem } from '../js/semantic.js'
 import { semanticHtml } from './semantic-html.mjs'
 
-await init()
+await init({ math: true })
 const cases: { id: string; source: string; oracleHtml: string; utf16LeSha256: string }[] =
   JSON.parse(readFileSync(new URL('./fixtures/definition-adjacent.json', import.meta.url), 'utf8'))
 

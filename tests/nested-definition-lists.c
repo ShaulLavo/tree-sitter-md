@@ -44,7 +44,7 @@ static void check_padding(uint32_t flags) {
   assert(document->leaf.starts.v[0] == 17 && document->leaf.ends.v[0] == 18);
   assert(document->leaf.starts.v[1] == 17 && document->leaf.ends.v[1] == 18);
   assert(document->leaf.starts.v[2] == 18 && document->leaf.ends.v[2] == 19);
-  assert(document->source[17] == '\t');
+  assert(text_raw_at(document, 17) == '\t');
   tsmd_free(document);
 }
 static void check_spread(uint32_t flags) {
@@ -78,7 +78,7 @@ static void check_authored_prefix(uint32_t flags, const char *opening, const cha
   for (uint32_t i = 0; i < padding; i++) {
     assert(document->leaf.starts.v[i] == line);
     assert(document->leaf.ends.v[i] == line + 1);
-    assert(document->source[line] == '\t');
+    assert(text_raw_at(document, line) == '\t');
   }
   uint32_t authored = label - (prefix - padding);
   for (uint32_t i = padding; i <= prefix; i++) {

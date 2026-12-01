@@ -59,7 +59,7 @@ static void check_tree(Document *d) {
       TSPoint middle = {point.row, point.column + 1};
       check_seek(n, 0, middle, true);
       if (pos < d->len) {
-        if (d->text[pos] == '\n') { point.row++; point.column = 0; }
+        if (text_at(d, pos) == '\n') { point.row++; point.column = 0; }
         else point.column += 2;
       }
     }
@@ -81,7 +81,7 @@ static void set_ascii(Document *d, const char *s) { put_ascii(d, s); tsmd_set_te
 static void check_sample(Document *d, TSNode parent, uint32_t pos) {
   TSPoint point = {0, 0};
   for (uint32_t i = 0; i < pos; i++) {
-    if (d->text[i] == '\n') { point.row++; point.column = 0; }
+    if (text_at(d, i) == '\n') { point.row++; point.column = 0; }
     else point.column += 2;
   }
   check_seek(parent, pos * 2, point, false);

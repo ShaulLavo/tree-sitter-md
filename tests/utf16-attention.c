@@ -4,10 +4,10 @@
 
 static void check(uint16_t *source, uint32_t length, bool cjk, uint32_t from) {
   Document document = {0};
-  document.text = source;
+  text_set(&document.seq, source, length);
   document.len = length;
   leaf_single(&document, 0, length);
-  assert(document.leaf.source == source);
+  assert(document.leaf.source == &document.seq);
   cmark_reference_map *defs = cmark_reference_map_new(cmark_get_default_mem_allocator());
   Words records = {0};
   Labels deps = {0};
@@ -26,6 +26,7 @@ static void check(uint16_t *source, uint32_t length, bool cjk, uint32_t from) {
   free(document.leaf.text);
   free(document.leaf.starts.v);
   free(document.leaf.ends.v);
+  text_free(&document.seq);
 }
 
 int main(void) {

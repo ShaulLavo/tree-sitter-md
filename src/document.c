@@ -32,6 +32,8 @@ static void clear_cache(Document *d) {
 static void clear_sources(Document *d) {
   for (uint32_t i = 0; i < d->source_count; i++)
     cmark_reference_map_free(d->sources[i].map);
+  if (d->source_count)
+    d->defs_dirty = true;
   d->source_count = 0;
 }
 static uint64_t mix(uint64_t h, uint64_t x) {
@@ -51,12 +53,12 @@ static uint64_t leaf_key(Document *d, TSNode node, int kind, GfmTaskItem task, u
   uint32_t i = base, e = end(node);
   uint64_t h = UINT64_C(0xcbf29ce484222325) ^ kind;
   for (; i + 4 <= e; i += 4) {
-    uint64_t x = (uint64_t)d->text[i] | (uint64_t)d->text[i + 1] << 16 |
-                 (uint64_t)d->text[i + 2] << 32 | (uint64_t)d->text[i + 3] << 48;
+    uint64_t x = (uint64_t)text_at(d, i) | (uint64_t)text_at(d, i + 1) << 16 |
+                 (uint64_t)text_at(d, i + 2) << 32 | (uint64_t)text_at(d, i + 3) << 48;
     h = mix(h, x);
   }
   for (; i < e; i++)
-    h = mix(h, d->text[i]);
+    h = mix(h, text_at(d, i));
   if (kind == PARAGRAPH) {
     h = mix(h, leaf_lazy_definition_line(d, node));
     h = mix(h, leaf_definition_padding(d, node));
@@ -70,17 +72,17 @@ static uint64_t leaf_key(Document *d, TSNode node, int kind, GfmTaskItem task, u
   return layout_key(d, node, base, mix(h, e - base));
 }
 static void trim(Document *d, uint32_t *a, uint32_t *b) {
-  while (*a < *b && ws(d->text[*a]))
+  while (*a < *b && ws(text_at(d, *a)))
     (*a)++;
-  while (*b > *a && ws(d->text[*b - 1]))
+  while (*b > *a && ws(text_at(d, *b - 1)))
     (*b)--;
 }
 static uint32_t table_alignments(Document *d, const Words *cells) {
   uint32_t aligns = 0, columns = cells->n / 4;
   for (uint32_t c = 0; c < columns && c < 12; c++) {
     uint32_t a = cells->v[c * 4], b = cells->v[c * 4 + 1];
-    bool left = a < b && d->text[a] == ':';
-    bool right = a < b && d->text[b - 1] == ':';
+    bool left = a < b && text_at(d, a) == ':';
+    bool right = a < b && text_at(d, b - 1) == ':';
     uint32_t bits = 0;
     if (left && right)
       bits = 2;
@@ -120,7 +122,7 @@ static void table(Document *d, TSNode node, Words *out, Labels *deps) {
       continue;
     resolve_table_row(d, row, &cells, out, deps);
   }
-  while (last > start(node) && (d->text[last - 1] == '\n' || d->text[last - 1] == '\r'))
+  while (last > start(node) && (text_at(d, last - 1) == '\n' || text_at(d, last - 1) == '\r'))
     last--;
   out->v[at + 1] = last;
   out->v[at + 3] = (columns < 255 ? columns : 255) | aligns;
@@ -167,15 +169,32 @@ static void resolve_leaf(Document *d, TSNode node, int kind, GfmTaskItem task) {
 static bool has_leaves(Document *d, TSNode n) {
   Ids *i = &d->ids;
   uint16_t id = ts_node_symbol(n);
-  return (!i->math_flow || id != i->math_flow) && id != i->fenced_code_block && id != i->indented_code_block && id != i->html_block &&
-         id != i->pipe_table && id != i->atx_heading && id != i->thematic_break &&
-         id != i->inline_node;
+  return (!i->math_flow || id != i->math_flow) && id != i->fenced_code_block &&
+         id != i->indented_code_block && id != i->html_block && id != i->pipe_table &&
+         id != i->atx_heading && id != i->thematic_break && id != i->inline_node;
+}
+static bool same_ref(cmark_reference *a, cmark_reference *b) {
+  if (!a || !b)
+    return a == b;
+  const char *au = a->url ? (char *)a->url : "", *bu = b->url ? (char *)b->url : "";
+  const char *at = a->title ? (char *)a->title : "", *bt = b->title ? (char *)b->title : "";
+  return !strcmp(au, bu) && !strcmp(at, bt);
+}
+static bool refs_changed(cmark_reference_map *a, cmark_reference_map *b) {
+  for (cmark_reference *r = a->refs; r; r = r->next) {
+    cmark_chunk label = {r->label, strlen((char *)r->label)};
+    if (!same_ref(cmark_reference_lookup(a, &label), cmark_reference_lookup(b, &label)))
+      return true;
+  }
+  return false;
 }
 static void insert_source(Document *d, TSNode n, cmark_reference_map *map) {
   uint32_t at = 0;
   while (at < d->source_count && d->sources[at].start < start(n))
     at++;
   if (at < d->source_count && d->sources[at].start == start(n)) {
+    if (refs_changed(d->sources[at].map, map) || refs_changed(map, d->sources[at].map))
+      d->defs_dirty = true;
     cmark_reference_map_free(d->sources[at].map);
     d->sources[at] = (DefSource){start(n), end(n), map};
     return;
@@ -184,18 +203,19 @@ static void insert_source(Document *d, TSNode n, cmark_reference_map *map) {
   memmove(d->sources + at + 1, d->sources + at, (d->source_count - at) * sizeof(DefSource));
   d->sources[at] = (DefSource){start(n), end(n), map};
   d->source_count++;
+  d->defs_dirty = true;
 }
 static void scan_definitions(Document *d, TSTreeCursor *cursor, uint32_t from, uint32_t to,
                              GfmTaskItem task) {
   TSNode n = ts_tree_cursor_current_node(cursor);
   if (is(n, d->ids.paragraph) || is(n, d->ids.reference_definition)) {
     TSNode in = child(n, d->ids.inline_node);
-    uint32_t a = start(in);
     if (ts_node_is_null(in))
       return;
-    while (a < d->len && (d->text[a] == ' ' || d->text[a] == '\t'))
+    uint32_t a = start(in);
+    while (a < d->len && (text_at(d, a) == ' ' || text_at(d, a) == '\t'))
       a++;
-    if (a >= d->len || d->text[a] != '[')
+    if (a >= d->len || text_at(d, a) != '[')
       return;
     GfmTaskItem prefix = (!d->gfm && ts_node_eq(n, task.owner)) ? task : (GfmTaskItem){0};
     leaf_build_with_task(d, n, PARAGRAPH, prefix);
@@ -226,13 +246,14 @@ static uint32_t remove_sources(Document *d, uint32_t from, uint32_t to) {
   uint32_t j = 0, earliest = from;
   for (uint32_t i = 0; i < d->source_count; i++) {
     DefSource s = d->sources[i];
-    if (s.end <= from || s.start > to)
+    if (s.end <= from || s.start > to) {
       d->sources[j++] = s;
-    else {
-      if (s.start < earliest)
-        earliest = s.start;
-      cmark_reference_map_free(s.map);
+      continue;
     }
+    if (s.start < earliest)
+      earliest = s.start;
+    cmark_reference_map_free(s.map);
+    d->defs_dirty = true;
   }
   d->source_count = j;
   return earliest;
@@ -240,6 +261,8 @@ static uint32_t remove_sources(Document *d, uint32_t from, uint32_t to) {
 static void copy_refs(cmark_reference_map *to, cmark_reference_map *from) {
   // Prepend in reverse so duplicate labels retain their original order.
   cmark_reference **refs = malloc(from->size * sizeof(*refs));
+  if (!refs && from->size)
+    abort();
   uint32_t n = 0;
   for (cmark_reference *r = from->refs; r; r = r->next)
     refs[n++] = r;
@@ -254,13 +277,6 @@ static void copy_refs(cmark_reference_map *to, cmark_reference_map *from) {
   }
   free(refs);
 }
-static bool same_ref(cmark_reference *a, cmark_reference *b) {
-  if (!a || !b)
-    return a == b;
-  const char *au = a->url ? (char *)a->url : "", *bu = b->url ? (char *)b->url : "";
-  const char *at = a->title ? (char *)a->title : "", *bt = b->title ? (char *)b->title : "";
-  return !strcmp(au, bu) && !strcmp(at, bt);
-}
 static bool deps_changed(Cache *e, cmark_reference_map *a, cmark_reference_map *b) {
   for (uint32_t i = 0; i < e->deps.n; i++) {
     cmark_chunk label = {(unsigned char *)e->deps.v[i], strlen(e->deps.v[i])};
@@ -269,31 +285,12 @@ static bool deps_changed(Cache *e, cmark_reference_map *a, cmark_reference_map *
   }
   return false;
 }
-static bool refs_changed(cmark_reference_map *a, cmark_reference_map *b) {
-  for (cmark_reference *r = a->refs; r; r = r->next) {
-    cmark_chunk label = {r->label, strlen((char *)r->label)};
-    if (!same_ref(cmark_reference_lookup(a, &label), cmark_reference_lookup(b, &label)))
-      return true;
-  }
-  return false;
-}
-static void rebuild_defs(Document *d) {
-  cmark_reference_map *next = cmark_reference_map_new(cmark_get_default_mem_allocator());
-  for (uint32_t i = 0; i < d->source_count; i++)
-    copy_refs(next, d->sources[i].map);
-  bool sweep = d->cache_count >= 8192;
-  bool changed = refs_changed(d->defs, next) || refs_changed(next, d->defs);
-  if (!changed && !sweep) {
-    cmark_reference_map_free(d->defs);
-    d->defs = next;
-    return;
-  }
+static void evict_changed_cache_deps(Document *d, cmark_reference_map *next) {
   for (uint32_t i = 0; i < CACHE_BUCKETS; i++) {
     Cache **p = &d->cache[i];
     while (*p) {
       Cache *e = *p;
-      bool stale = sweep && d->epoch > 256 && e->used < d->epoch - 256;
-      if (!stale && (!changed || !deps_changed(e, d->defs, next))) {
+      if (!deps_changed(e, d->defs, next)) {
         p = &e->next;
         continue;
       }
@@ -302,8 +299,37 @@ static void rebuild_defs(Document *d) {
       d->cache_count--;
     }
   }
+}
+static void rebuild_defs(Document *d) {
+  d->defs_dirty = false;
+  d->ref_rebuilds++;
+  cmark_reference_map *next = cmark_reference_map_new(cmark_get_default_mem_allocator());
+  for (uint32_t i = 0; i < d->source_count; i++) {
+    d->defs_visited += d->sources[i].map->size;
+    copy_refs(next, d->sources[i].map);
+  }
+  if (refs_changed(d->defs, next) || refs_changed(next, d->defs))
+    evict_changed_cache_deps(d, next);
   cmark_reference_map_free(d->defs);
   d->defs = next;
+}
+static void sweep_cache(Document *d) {
+  if (d->cache_count < 8192 || d->epoch <= 256)
+    return;
+  uint32_t cutoff = d->epoch - 256;
+  for (uint32_t i = 0; i < CACHE_BUCKETS; i++) {
+    Cache **p = &d->cache[i];
+    while (*p) {
+      Cache *e = *p;
+      if (e->used >= cutoff) {
+        p = &e->next;
+        continue;
+      }
+      *p = e->next;
+      clear_entry(e);
+      d->cache_count--;
+    }
+  }
 }
 static uint32_t emit_setext_marks(Document *d, TSNode n) {
   uint32_t level = 2;
@@ -329,7 +355,7 @@ static void emit_fence_marks(Document *d, TSNode n) {
 static void emit_continuation_marks(Document *d, TSNode n) {
   if (is(n, d->ids.block_continuation)) {
     for (uint32_t at = start(n); at < end(n); at++)
-      if (d->text[at] == '>')
+      if (text_at(d, at) == '>')
         record(&d->out, at, at + 1, QUOTE_MARK, 0);
     return;
   }
@@ -355,11 +381,11 @@ static uint32_t item_end(Document *d, TSNode n) {
       continue;
     }
     uint32_t tail = end(c);
-    while (e > tail && ws(d->text[e - 1]))
+    while (e > tail && ws(text_at(d, e - 1)))
       e--;
     return e == tail ? item_end(d, c) : e;
   }
-  while (e > start(n) && ws(d->text[e - 1]))
+  while (e > start(n) && ws(text_at(d, e - 1)))
     e--;
   return e;
 }
@@ -400,7 +426,10 @@ static bool emit(Document *d, TSNode n, TSNode parent, GfmTaskItem task) {
     resolve_leaf(d, n, TABLE_LEAF, (GfmTaskItem){0});
     return false;
   }
-  if (i->math_flow && id == i->math_flow) { emit_nested_quote_marks(d, n); return false; }
+  if (i->math_flow && id == i->math_flow) {
+    emit_nested_quote_marks(d, n);
+    return false;
+  }
   if (id == i->fenced_code_block) {
     record(&d->out, s, e, CODE, 1);
     emit_nested_quote_marks(d, n);
@@ -465,19 +494,20 @@ static bool fold(Document *d, TSNode n) {
   const char *kind = ts_node_type(n);
   uint32_t a = start(n), b = is(n, d->ids.list_item) ? item_end(d, n) : end(n);
   trim(d, &a, &b);
-  bool foldable = !strcmp(kind, "section") || is(n, d->ids.fenced_code_block) || (d->math && is(n, d->ids.math_flow)) ||
-                  is(n, d->ids.block_quote) || is(n, d->ids.list_item) ||
-                  (d->gfm && is(n, d->ids.pipe_table)) || is(n, d->ids.html_block);
+  bool foldable = !strcmp(kind, "section") || is(n, d->ids.fenced_code_block) ||
+                  (d->math && is(n, d->ids.math_flow)) || is(n, d->ids.block_quote) ||
+                  is(n, d->ids.list_item) || (d->gfm && is(n, d->ids.pipe_table)) ||
+                  is(n, d->ids.html_block);
   for (uint32_t j = a; foldable && j < b; j++) {
-    if (d->text[j] == '\n') {
+    if (text_at(d, j) == '\n') {
       word(&d->out, a);
       word(&d->out, b);
       break;
     }
   }
-  return !is(n, d->ids.paragraph) && !(d->math && is(n, d->ids.math_flow)) && !is(n, d->ids.fenced_code_block) &&
-         !is(n, d->ids.html_block) && !is(n, d->ids.pipe_table) &&
-         !is(n, d->ids.indented_code_block);
+  return !is(n, d->ids.paragraph) && !(d->math && is(n, d->ids.math_flow)) &&
+         !is(n, d->ids.fenced_code_block) && !is(n, d->ids.html_block) &&
+         !is(n, d->ids.pipe_table) && !is(n, d->ids.indented_code_block);
 }
 static bool injection(Document *d, TSNode n) {
   if (!is(n, d->ids.fenced_code_block))
@@ -487,10 +517,10 @@ static bool injection(Document *d, TSNode n) {
   if (!ts_node_is_null(info)) {
     a = start(info);
     uint32_t e = end(info);
-    while (a < e && (d->text[a] == ' ' || d->text[a] == '\t'))
+    while (a < e && (text_at(d, a) == ' ' || text_at(d, a) == '\t'))
       a++;
     b = a;
-    while (b < e && !ws(d->text[b]))
+    while (b < e && !ws(text_at(d, b)))
       b++;
   }
   if (!ts_node_is_null(content))
@@ -546,42 +576,114 @@ static uint32_t output(Document *d, uint32_t from, uint32_t to, int mode) {
   ts_tree_cursor_delete(&c);
   return d->out.n;
 }
-static uint32_t upper(Words *v, uint32_t value) {
-  uint32_t a = 0, b = v->n;
-  while (a < b) {
-    uint32_t m = a + (b - a) / 2;
-    if (v->v[m] <= value)
-      a = m + 1;
-    else
-      b = m;
-  }
-  return a;
-}
-static TSPoint point(Document *d, uint32_t pos) {
-  uint32_t row = upper(&d->lines, pos) - 1;
-  return (TSPoint){row, (pos - d->lines.v[row]) * 2};
-}
 static bool metadata_delimiter(Document *d, uint32_t row, uint16_t marker) {
-  uint32_t a = d->lines.v[row];
-  uint32_t b = row + 1 < d->lines.n ? d->lines.v[row + 1] : d->len;
-  if (b - a < 3 || d->text[a] != marker || d->text[a + 1] != marker ||
-      d->text[a + 2] != marker)
+  uint32_t lines = text_line_count(&d->seq);
+  if (row >= lines)
+    return false;
+  uint32_t a = text_row_start(&d->seq, row);
+  uint32_t b = row + 1 < lines ? text_row_start(&d->seq, row + 1) : d->len;
+  if (b - a < 3 || text_at(d, a) != marker || text_at(d, a + 1) != marker ||
+      text_at(d, a + 2) != marker)
     return false;
   for (uint32_t i = a + 3; i < b; i++)
-    if (!ws(d->text[i]))
+    if (!ws(text_at(d, i)))
       return false;
   return true;
 }
-static uint32_t metadata_end(Document *d) {
-  if (!d->frontmatter || !d->len || (d->text[0] != '-' && d->text[0] != '+'))
-    return 0;
-  uint16_t marker = d->text[0];
+static uint32_t row_end_offset(Document *d, uint32_t row) {
+  uint32_t lines = text_line_count(&d->seq);
+  return row + 1 < lines ? text_row_start(&d->seq, row + 1) : d->len;
+}
+static void recompute_frontmatter(Document *d) {
+  d->fm_has_open = false;
+  d->fm_marker = 0;
+  d->fm_end_row = UINT32_MAX;
+  d->metadata_end = 0;
+  if (!d->frontmatter || !d->len)
+    return;
+  uint16_t marker = text_at(d, 0);
+  if (marker != '-' && marker != '+')
+    return;
+  d->fm_scans++;
   if (!metadata_delimiter(d, 0, marker))
-    return 0;
-  for (uint32_t row = 1; row < d->lines.n; row++)
-    if (metadata_delimiter(d, row, marker))
-      return row + 1 < d->lines.n ? d->lines.v[row + 1] : d->len;
-  return 0;
+    return;
+  d->fm_has_open = true;
+  d->fm_marker = marker;
+  uint32_t lines = text_line_count(&d->seq);
+  for (uint32_t row = 1; row < lines; row++) {
+    if (!metadata_delimiter(d, row, marker))
+      continue;
+    d->fm_end_row = row;
+    d->metadata_end = row_end_offset(d, row);
+    return;
+  }
+}
+typedef struct {
+  uint32_t start_row;
+  uint32_t new_end_row;
+} EditRowSpan;
+
+static void update_frontmatter_for_edits(Document *d, const EditRowSpan *rows, uint32_t count) {
+  if (!d->frontmatter || !count)
+    return;
+  if (rows[0].start_row == 0) {
+    recompute_frontmatter(d);
+    return;
+  }
+  if (!d->fm_has_open)
+    return;
+  if (d->fm_end_row != UINT32_MAX) {
+    if (rows[0].start_row <= d->fm_end_row)
+      recompute_frontmatter(d);
+    return;
+  }
+  // Opening fence exists at row 0 without a closer: check only edited rows.
+  uint32_t lines = text_line_count(&d->seq);
+  for (uint32_t k = 0; k < count; k++) {
+    uint32_t lo = rows[k].start_row > 0 ? rows[k].start_row : 1;
+    uint32_t hi = rows[k].new_end_row;
+    if (hi >= lines)
+      hi = lines - 1;
+    for (uint32_t row = lo; row <= hi; row++) {
+      if (!metadata_delimiter(d, row, d->fm_marker))
+        continue;
+      d->fm_end_row = row;
+      d->metadata_end = row_end_offset(d, row);
+      return;
+    }
+  }
+}
+static const char *ts_read_chunk(void *payload, uint32_t byte_index, TSPoint position,
+                                 uint32_t *bytes_read) {
+  (void)position;
+  Document *d = payload;
+  uint32_t unit_index = byte_index / 2;
+  if (unit_index >= d->seq.len) {
+    *bytes_read = 0;
+    return NULL;
+  }
+  uint32_t chunk_start = 0;
+  uint32_t idx = text_locate(&d->seq, unit_index, &chunk_start);
+  const TextChunk *c = &d->seq.chunks[idx];
+  uint32_t in_chunk = unit_index - chunk_start;
+  uint32_t avail = c->len - in_chunk;
+  if (c->nul_count == 0) {
+    *bytes_read = avail * 2;
+    return (const char *)(c->units + in_chunk);
+  }
+  if (!d->ts_read_buf) {
+    d->ts_read_buf = malloc(TEXT_CHUNK_MAX * sizeof(uint16_t));
+    if (!d->ts_read_buf)
+      abort();
+  }
+  if (avail > TEXT_CHUNK_MAX)
+    avail = TEXT_CHUNK_MAX;
+  for (uint32_t i = 0; i < avail; i++) {
+    uint16_t u = c->units[in_chunk + i];
+    d->ts_read_buf[i] = u ? u : 0xfffd;
+  }
+  *bytes_read = avail * 2;
+  return (const char *)d->ts_read_buf;
 }
 static bool language_supports_table_profile(const TSLanguage *language) {
   if (!language || language->abi_version < 15)
@@ -605,16 +707,18 @@ static void *cm_scanner_create(void) {
   return payload;
 }
 static TSTree *parse(Document *d, TSTree *old) {
-  d->metadata_end = metadata_end(d);
   uint32_t parse_start = d->metadata_end;
-  if (!parse_start && d->len && d->text[0] == 0xfeff) parse_start = 1;
-  TSRange range = {.start_byte = parse_start * 2, .end_byte = d->len * 2,
-                   .start_point = point(d, parse_start), .end_point = point(d, d->len)};
+  if (!parse_start && d->len && text_at(d, 0) == 0xfeff)
+    parse_start = 1;
+  TSRange range = {.start_byte = parse_start * 2,
+                   .end_byte = d->len * 2,
+                   .start_point = text_point(&d->seq, parse_start),
+                   .end_point = text_point(&d->seq, d->len)};
   ts_parser_set_included_ranges(d->parser, &range, 1);
   const TSLanguage *prev_cm_language = pending_cm_language;
   pending_cm_language = d->base_language;
-  TSTree *tree = ts_parser_parse_string_encoding(d->parser, old, (char *)d->text, d->len * 2,
-                                                 TSInputEncodingUTF16LE);
+  TSInput input = {.payload = d, .read = ts_read_chunk, .encoding = TSInputEncodingUTF16LE};
+  TSTree *tree = ts_parser_parse(d->parser, old, input);
   pending_cm_language = prev_cm_language;
   return tree;
 }
@@ -633,9 +737,9 @@ Document *tsmd_new(uint32_t gfm, const TSLanguage *language) {
   d->cjk = (gfm & 4) != 0;
   d->math = (gfm & 8) != 0;
   ts_parser_set_language(d->parser, d->gfm ? language : &d->cm_language);
+  d->fm_end_row = UINT32_MAX;
   d->cache = calloc(CACHE_BUCKETS, sizeof(Cache *));
   d->defs = cmark_reference_map_new(cmark_get_default_mem_allocator());
-  word(&d->lines, 0);
   return d;
 }
 void tsmd_free(Document *d) {
@@ -648,10 +752,12 @@ void tsmd_free(Document *d) {
   ts_parser_delete(d->parser);
   free(d->cache);
   free(d->sources);
-  free(d->text);
-  free(d->source);
+  text_free(&d->seq);
   free(d->input);
-  free(d->lines.v);
+  free(d->source_flat);
+  free(d->slice_buf);
+  free(d->batch_meta);
+  free(d->ts_read_buf);
   free(d->out.v);
   free(d->spare.v);
   free(d->leaf.text);
@@ -665,31 +771,23 @@ uint16_t *tsmd_input(Document *d, uint32_t n) {
   d->input_len = n;
   return d->input;
 }
+uint32_t *tsmd_batch_meta(Document *d, uint32_t count) {
+  reserve((void **)&d->batch_meta, &d->batch_cap, count * 3, sizeof(uint32_t));
+  return d->batch_meta;
+}
 void tsmd_set_text(Document *d) {
-  free(d->text);
-  free(d->source);
-  d->text = NULL;
-  d->cap = 0;
-  d->source = d->input;
-  d->raw_cap = d->input_cap;
-  d->len = d->input_len;
-  reserve((void **)&d->text, &d->cap, d->len + 1, sizeof(uint16_t));
-  memcpy(d->text, d->source, d->len * sizeof(uint16_t));
-  d->input = NULL;
+  d->source_flat_valid = false;
+  text_set(&d->seq, d->input, d->input_len);
+  d->len = d->seq.len;
   d->input_len = 0;
-  d->input_cap = 0;
-  d->lines.n = 0;
-  word(&d->lines, 0);
-  for (uint32_t i = 0; i < d->len; i++)
-    if (!d->text[i]) d->text[i] = 0xfffd;
-    else if (d->text[i] == '\n')
-      word(&d->lines, i + 1);
   clear_sources(d);
   clear_cache(d);
   ts_tree_delete(d->tree);
+  recompute_frontmatter(d);
   d->tree = parse(d, NULL);
   scan_range(d, 0, d->len);
-  rebuild_defs(d);
+  if (d->defs_dirty)
+    rebuild_defs(d);
 }
 void tsmd_reparse(Document *d) {
   if (!d->tree)
@@ -698,63 +796,117 @@ void tsmd_reparse(Document *d) {
   d->tree = parse(d, old);
   ts_tree_delete(old);
 }
-void tsmd_edit(Document *d, uint32_t a, uint32_t b) {
-  uint32_t e = a + d->input_len;
-  int64_t delta = (int64_t)e - b;
-  uint32_t next_len = (uint32_t)((int64_t)d->len + delta);
-  TSInputEdit edit = {.start_byte = a * 2,
-                      .old_end_byte = b * 2,
-                      .new_end_byte = e * 2,
-                      .start_point = point(d, a),
-                      .old_end_point = point(d, b)};
-  reserve((void **)&d->source, &d->raw_cap, next_len + 1, sizeof(uint16_t));
-  memmove(d->source + e, d->source + b, (d->len - b) * sizeof(uint16_t));
-  memcpy(d->source + a, d->input, d->input_len * sizeof(uint16_t));
-  reserve((void **)&d->text, &d->cap, next_len + 1, sizeof(uint16_t));
-  memmove(d->text + e, d->text + b, (d->len - b) * sizeof(uint16_t));
-  memcpy(d->text + a, d->input, d->input_len * sizeof(uint16_t));
-  for (uint32_t i = a; i < e; i++) if (!d->text[i]) d->text[i] = 0xfffd;
-  d->len = next_len;
-  uint32_t la = upper(&d->lines, a), lb = upper(&d->lines, b), fresh = 0;
-  for (uint32_t i = 0; i < d->input_len; i++)
-    if (d->input[i] == '\n')
-      fresh++;
-  reserve((void **)&d->lines.v, &d->lines.cap, d->lines.n + fresh, sizeof(uint32_t));
-  for (uint32_t i = lb; i < d->lines.n; i++)
-    d->lines.v[i] += delta;
-  memmove(d->lines.v + la + fresh, d->lines.v + lb, (d->lines.n - lb) * sizeof(uint32_t));
-  d->lines.n += fresh - (lb - la);
-  for (uint32_t i = 0; i < d->input_len; i++)
-    if (d->input[i] == '\n')
-      d->lines.v[la++] = a + i + 1;
-  edit.new_end_point = point(d, e);
-  TSTree *old = d->tree;
-  if (old) ts_tree_edit(old, &edit);
-  d->tree = parse(d, old);
-  uint32_t count = 0;
-  TSRange *ranges = old ? ts_tree_get_changed_ranges(old, d->tree, &count) : NULL;
-  ts_tree_delete(old);
-  d->epoch++;
-  uint32_t scan_from = remove_sources(d, a, b);
+typedef struct {
+  uint32_t from;
+  uint32_t to;
+} ScanSpan;
+
+static void shift_sources(Document *d, uint32_t after, int64_t delta) {
+  if (!delta)
+    return;
   for (uint32_t i = 0; i < d->source_count; i++) {
-    if (d->sources[i].start > b) {
-      d->sources[i].start += delta;
-      d->sources[i].end += delta;
+    if (d->sources[i].start > after) {
+      d->sources[i].start = (uint32_t)((int64_t)d->sources[i].start + delta);
+      d->sources[i].end = (uint32_t)((int64_t)d->sources[i].end + delta);
     }
   }
-  uint32_t next_from = remove_sources(d, a, e);
-  if (next_from < scan_from)
-    scan_from = next_from;
-  for (uint32_t i = 0; i < count; i++) {
-    next_from = remove_sources(d, ranges[i].start_byte / 2, ranges[i].end_byte / 2);
+}
+
+void tsmd_edit_batch(Document *d, uint32_t count) {
+  if (!count)
+    return;
+  d->source_flat_valid = false;
+  ScanSpan stack_spans[32];
+  EditRowSpan stack_rows[32];
+  ScanSpan *spans = count <= 32 ? stack_spans : malloc(count * sizeof(ScanSpan));
+  EditRowSpan *rows = count <= 32 ? stack_rows : malloc(count * sizeof(EditRowSpan));
+  if (!spans || !rows)
+    abort();
+
+  TSTree *old = d->tree;
+  uint32_t old_meta_end = d->metadata_end;
+  int64_t shift = 0;
+  uint32_t text_off = 0;
+
+  for (uint32_t k = 0; k < count; k++) {
+    uint32_t orig_a = d->batch_meta[k * 3];
+    uint32_t orig_b = d->batch_meta[k * 3 + 1];
+    uint32_t ins_len = d->batch_meta[k * 3 + 2];
+    uint32_t a = (uint32_t)((int64_t)orig_a + shift);
+    uint32_t b = (uint32_t)((int64_t)orig_b + shift);
+    uint32_t e = a + ins_len;
+    int64_t delta = (int64_t)e - (int64_t)b;
+
+    TSInputEdit edit = {.start_byte = a * 2,
+                        .old_end_byte = b * 2,
+                        .new_end_byte = e * 2,
+                        .start_point = text_point(&d->seq, a),
+                        .old_end_point = text_point(&d->seq, b)};
+    text_splice(&d->seq, a, b, d->input + text_off, ins_len);
+    d->len = d->seq.len;
+    edit.new_end_point = text_point(&d->seq, e);
+    if (old)
+      ts_tree_edit(old, &edit);
+
+    uint32_t scan_from = remove_sources(d, a, b);
+    shift_sources(d, b, delta);
+    uint32_t next_from = remove_sources(d, a, e);
     if (next_from < scan_from)
       scan_from = next_from;
+
+    spans[k] = (ScanSpan){scan_from, e};
+    rows[k] = (EditRowSpan){edit.start_point.row, edit.new_end_point.row};
+    shift += delta;
+    text_off += ins_len;
   }
-  scan_range(d, scan_from, e);
-  for (uint32_t i = 0; i < count; i++)
-    scan_range(d, ranges[i].start_byte / 2, ranges[i].end_byte / 2);
+
+  update_frontmatter_for_edits(d, rows, count);
+  d->tree = parse(d, old);
+  uint32_t range_count = 0;
+  TSRange *ranges = old ? ts_tree_get_changed_ranges(old, d->tree, &range_count) : NULL;
+  ts_tree_delete(old);
+  d->epoch++;
+
+  uint32_t fm_hi = 0;
+  uint32_t fm_from = 0;
+  if (old_meta_end != d->metadata_end) {
+    fm_hi = old_meta_end > d->metadata_end ? old_meta_end : d->metadata_end;
+    if (fm_hi > d->len)
+      fm_hi = d->len;
+    fm_from = remove_sources(d, 0, fm_hi);
+  }
+
+  uint32_t stack_rf[32];
+  uint32_t *range_froms = range_count <= 32 ? stack_rf : malloc(range_count * sizeof(uint32_t));
+  if (range_count && !range_froms)
+    abort();
+  for (uint32_t i = 0; i < range_count; i++)
+    range_froms[i] = remove_sources(d, ranges[i].start_byte / 2, ranges[i].end_byte / 2);
+
+  if (old_meta_end != d->metadata_end)
+    scan_range(d, fm_from, fm_hi);
+  for (uint32_t k = 0; k < count; k++)
+    scan_range(d, spans[k].from, spans[k].to);
+  for (uint32_t i = 0; i < range_count; i++)
+    scan_range(d, range_froms[i], ranges[i].end_byte / 2);
+
+  if (range_count > 32)
+    free(range_froms);
   free(ranges);
-  rebuild_defs(d);
+  if (count > 32) {
+    free(spans);
+    free(rows);
+  }
+  if (d->defs_dirty)
+    rebuild_defs(d);
+  sweep_cache(d);
+}
+void tsmd_edit(Document *d, uint32_t a, uint32_t b) {
+  uint32_t *meta = tsmd_batch_meta(d, 1);
+  meta[0] = a;
+  meta[1] = b;
+  meta[2] = d->input_len;
+  tsmd_edit_batch(d, 1);
 }
 uint32_t tsmd_decorations(Document *d, uint32_t a, uint32_t b) { return output(d, a, b, 0); }
 uint32_t tsmd_folds(Document *d, uint32_t a, uint32_t b) { return output(d, a, b, 1); }
@@ -765,8 +917,35 @@ uint32_t tsmd_highlights(Document *d, uint32_t a, uint32_t b) {
   return d->out.n;
 }
 uint32_t *tsmd_out(Document *d) { return d->out.v; }
-uint32_t tsmd_row_start(Document *d, uint32_t row) {
-  return row < d->lines.n ? d->lines.v[row] : d->len;
+uint32_t tsmd_row_start(Document *d, uint32_t row) { return text_row_start(&d->seq, row); }
+uint32_t tsmd_line_count(Document *d) { return text_line_count(&d->seq); }
+uint16_t *tsmd_source(Document *d) {
+  if (d->source_flat_valid && d->source_flat)
+    return d->source_flat;
+  reserve((void **)&d->source_flat, &d->source_flat_cap, d->len + 1, sizeof(uint16_t));
+  if (d->len)
+    text_copy_raw(&d->seq, 0, d->len, d->source_flat);
+  d->source_flat[d->len] = 0;
+  d->source_flat_valid = true;
+  return d->source_flat;
 }
-uint32_t tsmd_line_count(Document *d) { return d->lines.n; }
-uint16_t *tsmd_source(Document *d) { return d->source; }
+uint16_t *tsmd_source_slice(Document *d, uint32_t from, uint32_t to) {
+  if (from > to || to > d->len)
+    return NULL;
+  uint32_t count = to - from;
+  reserve((void **)&d->slice_buf, &d->slice_cap, count + 1, sizeof(uint16_t));
+  if (count)
+    text_copy_raw(&d->seq, from, to, d->slice_buf);
+  d->slice_buf[count] = 0;
+  return d->slice_buf;
+}
+static uint32_t clamp_u32(uint64_t v) { return v > UINT32_MAX ? UINT32_MAX : (uint32_t)v; }
+uint32_t tsmd_stats(Document *d) {
+  d->out.n = 0;
+  word(&d->out, clamp_u32(d->seq.units_moved));
+  word(&d->out, clamp_u32(d->seq.lines_shifted));
+  word(&d->out, clamp_u32(d->ref_rebuilds));
+  word(&d->out, clamp_u32(d->fm_scans));
+  word(&d->out, clamp_u32(d->defs_visited));
+  return d->out.n;
+}

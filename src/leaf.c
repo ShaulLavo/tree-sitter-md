@@ -63,16 +63,18 @@ static void push_character(Leaf *l, uint32_t c, uint32_t a, uint32_t b) {
 // Converts through the end of the current line and returns where it stopped.
 static uint32_t push_line_scalar(Document *d, uint32_t a, uint32_t b, bool *line_start) {
   while (a < b) {
-    uint32_t c = d->text[a], n = 1;
+    uint32_t c = text_at(d, a), n = 1;
     if (*line_start && (c == ' ' || c == '\t')) {
       a++;
       continue;
     }
     *line_start = false;
-    if (c >= 0xd800 && c < 0xdc00 && a + 1 < b && d->text[a + 1] >= 0xdc00 &&
-        d->text[a + 1] < 0xe000) {
-      c = 0x10000 + ((c - 0xd800) << 10) + (d->text[a + 1] - 0xdc00);
-      n = 2;
+    if (c >= 0xd800 && c < 0xdc00 && a + 1 < b) {
+      uint16_t lo = text_at(d, a + 1);
+      if (lo >= 0xdc00 && lo < 0xe000) {
+        c = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00);
+        n = 2;
+      }
     }
     if (c >= 0xd800 && c < 0xe000)
       c = 0xfffd;
@@ -87,26 +89,25 @@ static uint32_t push_line_scalar(Document *d, uint32_t a, uint32_t b, bool *line
   }
   return a;
 }
-static void push_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
-  while (a < b) {
-    uint16_t c = d->text[a];
+static uint32_t push_chunk_lines(Document *d, const uint16_t *u, uint32_t chunk_start,
+                                 uint32_t a, uint32_t limit, uint32_t b, bool *line_start) {
+  while (a < limit) {
+    uint16_t c = u[a - chunk_start];
     if (*line_start && (c == ' ' || c == '\t')) {
       a++;
       continue;
     }
     // A line with non-ASCII or NUL goes through the scalar loop to its end; the
     // scalar loop already tests for newline, so pure Unicode text pays nothing.
-    if (!c || c >= 0x80) {
-      a = push_line_scalar(d, a, b, line_start);
-      continue;
-    }
+    if (!c || c >= 0x80)
+      return push_line_scalar(d, a, b, line_start);
     *line_start = false;
     uint32_t stop = a;
     do {
-      uint16_t value = d->text[stop++];
+      uint16_t value = u[(stop++) - chunk_start];
       if (value == '\n')
         break;
-    } while (stop < b && d->text[stop] > 0 && d->text[stop] < 0x80);
+    } while (stop < limit && u[stop - chunk_start] > 0 && u[stop - chunk_start] < 0x80);
     Leaf *l = &d->leaf;
     uint32_t count = stop - a, at = l->n;
     // One index for all three arrays keeps this loop about 10% faster than
@@ -116,7 +117,7 @@ static void push_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
     reserve((void **)&l->starts.v, &l->starts.cap, at + count, sizeof(uint32_t));
     reserve((void **)&l->ends.v, &l->ends.cap, at + count, sizeof(uint32_t));
     for (uint32_t j = 0; j < count; j++) {
-      l->text[at + j] = (char)d->text[a + j];
+      l->text[at + j] = (char)u[a - chunk_start + j];
       l->starts.v[at + j] = a + j;
       l->ends.v[at + j] = a + j + 1;
     }
@@ -124,13 +125,24 @@ static void push_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
     l->starts.n += count;
     l->ends.n += count;
     l->text[l->n] = 0;
-    *line_start = d->text[stop - 1] == '\n';
+    *line_start = u[stop - 1 - chunk_start] == '\n';
     a = stop;
+  }
+  return a;
+}
+static void push_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
+  while (a < b) {
+    uint32_t chunk_start = 0;
+    uint32_t idx = text_locate(&d->seq, a, &chunk_start);
+    const TextChunk *chunk = &d->seq.chunks[idx];
+    uint32_t chunk_end = chunk_start + chunk->len;
+    uint32_t limit = b < chunk_end ? b : chunk_end;
+    a = push_chunk_lines(d, chunk->units, chunk_start, a, limit, b, line_start);
   }
 }
 void leaf_single(Document *d, uint32_t a, uint32_t b) {
   leaf_clear(&d->leaf);
-  d->leaf.source = d->text;
+  d->leaf.source = &d->seq;
   d->leaf.source_end = b;
   bool line_start = true;
   push_lines(d, a, b, &line_start);
@@ -181,8 +193,8 @@ bool leaf_lazy_definition_line(Document *d, TSNode paragraph) {
   }
   // The scanner's continuation token contains matched prefixes from outer to inner.
   for (uint32_t at = start(tail); at < end(tail); at++) {
-    if (d->text[at] == ' ' || d->text[at] == '\t') continue;
-    if (d->text[at] != '>') return false;
+    if (text_at(d, at) == ' ' || text_at(d, at) == '\t') continue;
+    if (text_at(d, at) != '>') return false;
     if (--unmatched_quotes == 0) return false;
   }
   return true;
@@ -190,40 +202,40 @@ bool leaf_lazy_definition_line(Document *d, TSNode paragraph) {
 
 uint32_t source_column(Document *d, uint32_t a) {
   uint32_t line = a, column = 0;
-  while (line && d->text[line - 1] != '\n' && d->text[line - 1] != '\r') line--;
-  for (; line < a; line++) column += d->text[line] == '\t' ? 4 - column % 4 : 1;
+  while (line && text_at(d, line - 1) != '\n' && text_at(d, line - 1) != '\r') line--;
+  for (; line < a; line++) column += text_at(d, line) == '\t' ? 4 - column % 4 : 1;
   return column;
 }
 uint32_t list_item_indent(Document *d, TSNode item) {
   TSNode marker = ts_node_named_child(item, 0); uint32_t a = start(marker), b = end(marker);
   uint32_t original = source_column(d, a), column = original;
-  while (a < b && ws(d->text[a])) { column += d->text[a] == '\t' ? 4 - column % 4 : 1; a++; }
-  while (a < b && !ws(d->text[a])) { column++; a++; }
+  while (a < b && ws(text_at(d, a))) { column += text_at(d, a) == '\t' ? 4 - column % 4 : 1; a++; }
+  while (a < b && !ws(text_at(d, a))) { column++; a++; }
   uint32_t padding = column;
-  while (a < b && ws(d->text[a])) { column += d->text[a] == '\t' ? 4 - column % 4 : 1; a++; }
+  while (a < b && ws(text_at(d, a))) { column += text_at(d, a) == '\t' ? 4 - column % 4 : 1; a++; }
   uint32_t spaces = column - padding;
   return padding - original + (spaces == 0 || spaces > 4 ? 1 : spaces);
 }
 static uint32_t prefix_width(Document *d, uint32_t at) {
-  return d->text[at] == '\t' ? 4 - source_column(d, at) % 4 : 1;
+  return text_at(d, at) == '\t' ? 4 - source_column(d, at) % 4 : 1;
 }
 static bool definition_prefix(Document *d, TSNode container, uint32_t *at,
                               uint32_t limit, uint32_t *padding) {
   if (is(container, d->ids.list_item)) {
     uint32_t required = list_item_indent(d, container);
-    while (*padding < required && *at < limit && (d->text[*at] == ' ' || d->text[*at] == '\t')) {
+    while (*padding < required && *at < limit && (text_at(d, *at) == ' ' || text_at(d, *at) == '\t')) {
       *padding += prefix_width(d, *at); (*at)++;
     }
     if (*padding < required) return false;
     *padding -= required;
     return true;
   }
-  while (*at < limit && (d->text[*at] == ' ' || d->text[*at] == '\t')) (*at)++;
-  if (*at == limit || d->text[*at] != '>') return false;
+  while (*at < limit && (text_at(d, *at) == ' ' || text_at(d, *at) == '\t')) (*at)++;
+  if (*at == limit || text_at(d, *at) != '>') return false;
   (*at)++; *padding = 0;
   if (*at == limit) return true;
-  if (d->text[*at] == ' ') { (*at)++; return true; }
-  if (d->text[*at] == '\t') { *padding = prefix_width(d, *at) - 1; (*at)++; }
+  if (text_at(d, *at) == ' ') { (*at)++; return true; }
+  if (text_at(d, *at) == '\t') { *padding = prefix_width(d, *at) - 1; (*at)++; }
   return true;
 }
 uint32_t leaf_definition_padding(Document *d, TSNode paragraph) {
@@ -253,7 +265,7 @@ static void push_canonical_lines(Document *d, uint32_t a, uint32_t b, bool *line
 static bool prepared_lazy_prefix(Document *d, TSNode node) {
   if (!d->footnote_parent) return false;
   for (uint32_t at = start(node); at < end(node); at++)
-    if (d->text[at] != ' ' && d->text[at] != '\t') return false;
+    if (text_at(d, at) != ' ' && text_at(d, at) != '\t') return false;
   return footnote_lazy_continuation(d, start(node));
 }
 
@@ -315,7 +327,7 @@ static void retain_code_padding(Document *d, Words *generated) {
   root->start_line = root->start_column = 1;
   defs->match_autolink = tsmd_gfm_autolink_match;
   // Only tab-spill leaves pay for classification; ordinary breaks keep their bytes.
-  cmark_inline_source source = {leaf->source, leaf->starts.v + body};
+  cmark_inline_source source = {text_at_cb, leaf->source, leaf->starts.v + body};
   cmark_parse_inlines(cmark_get_default_mem_allocator(), root, defs,
                       (d->gfm ? CMARK_OPT_GFM : 0) | (d->cjk ? CMARK_OPT_CJK : 0) |
                         (d->math ? CMARK_OPT_MATH : 0), NULL, &source);
@@ -332,7 +344,7 @@ static void retain_code_padding(Document *d, Words *generated) {
 
 void leaf_build_with_task(Document *d, TSNode node, int kind, GfmTaskItem task) {
   leaf_clear(&d->leaf);
-  d->leaf.source = d->text;
+  d->leaf.source = &d->seq;
   d->leaf.source_end = end(node);
   TSNode in = {0};
   uint32_t count = ts_node_named_child_count(node);
@@ -353,17 +365,17 @@ void leaf_build_with_task(Document *d, TSNode node, int kind, GfmTaskItem task) 
     if (is(c, d->ids.task_checked) || is(c, d->ids.task_unchecked)) a = start(node);
   }
   if (kind == ATX) {
-    while (a < b && ws(d->text[a]))
+    while (a < b && ws(text_at(d, a)))
       a++;
-    while (b > a && ws(d->text[b - 1]))
+    while (b > a && ws(text_at(d, b - 1)))
       b--;
     uint32_t h = b;
-    while (h > a && d->text[h - 1] == '#')
+    while (h > a && text_at(d, h - 1) == '#')
       h--;
-    bool closed = h < b && (h == a || d->text[h - 1] == ' ' || d->text[h - 1] == '\t');
+    bool closed = h < b && (h == a || text_at(d, h - 1) == ' ' || text_at(d, h - 1) == '\t');
     if (closed)
       b = h;
-    while (b > a && ws(d->text[b - 1]))
+    while (b > a && ws(text_at(d, b - 1)))
       b--;
     leaf_single(d, a, closed ? b : end(in));
     d->leaf.source_end = closed ? b : end(node);
@@ -506,7 +518,7 @@ void inline_resolve(Leaf *leaf, int kind, bool gfm, bool cjk, bool math, cmark_r
   defs->match_autolink = tsmd_gfm_autolink_match;
   defs->lookup_label = dependency;
   defs->lookup_context = deps;
-  cmark_inline_source source = {l->source, l->starts.v + body};
+  cmark_inline_source source = {text_at_cb, l->source, l->starts.v + body};
   cmark_parse_inlines(cmark_get_default_mem_allocator(), root, defs,
                       (gfm ? CMARK_OPT_GFM : 0) | (cjk ? CMARK_OPT_CJK : 0) |
                         (math ? CMARK_OPT_MATH : 0), NULL, &source);

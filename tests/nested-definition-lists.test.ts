@@ -6,7 +6,7 @@ import { init, MarkdownDocument } from '../js/index.js'
 import type { SemanticBlock, SemanticListItem } from '../js/semantic.js'
 import { semanticHtml } from './semantic-html.mjs'
 
-await init()
+await init({ math: true })
 type Case = { id: string; source: string; oracleHtml: string; utf16LeSha256: string }
 const cases: Case[] = JSON.parse(readFileSync(new URL('./fixtures/nested-definition-lists.json', import.meta.url), 'utf8'))
 const profiles = [{ math: false, gfm: false }, { math: false, gfm: true },

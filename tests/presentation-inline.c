@@ -68,7 +68,8 @@ static void nested_source_mapping(Document *document) {
       "{\"path\":[\"children\",0,\"children\",0,\"items\",0,\"children\",0,\"children\",0,\"children\",1],\"reason\":\"unclosed-delimiter\"}]";
   set(document, source, sizeof(source) / sizeof(*source));
   expect_modes(document, root, open_root, metadata);
-  assert(!memcmp(document->source, source, sizeof(source)));
+  for (uint32_t i = 0; i < sizeof(source) / sizeof(*source); i++)
+    assert(text_raw_at(document, i) == source[i]);
 }
 
 static void pending_destination(Document *document) {
@@ -130,9 +131,10 @@ static void continuation_leaf(uint32_t flags, const char *opening, const char *p
   for (uint32_t i = 0; i < padding; i++) {
     assert(document->leaf.starts.v[offset + i] == tab);
     assert(document->leaf.ends.v[offset + i] == tab + 1);
-    assert(document->source[tab] == '\t');
+    assert(text_raw_at(document, tab) == '\t');
   }
-  assert(!memcmp(document->source, input, length * sizeof(*input)));
+  for (uint32_t i = 0; i < length; i++)
+    assert(text_raw_at(document, i) == input[i]);
   tsmd_free(document);
 }
 
@@ -166,7 +168,8 @@ static void compacted_leaf(uint32_t flags, const char *source, const char *expec
     if (at != retained_tab || document->leaf.text[i + 1] != ' ') at++;
   }
   assert(at == length);
-  assert(!memcmp(document->source, input, length * sizeof(*input)));
+  for (uint32_t i = 0; i < length; i++)
+    assert(text_raw_at(document, i) == input[i]);
   tsmd_free(document);
 }
 

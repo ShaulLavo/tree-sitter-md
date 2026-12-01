@@ -6,7 +6,7 @@ import { init, MarkdownDocument } from '../js/index.js'
 import { Language, Parser } from 'web-tree-sitter'
 import type { SemanticBlock, SemanticInline, SemanticRoot, SemanticTableRow, SemanticTableCell, SemanticListItem, PresentationRoot, PresentationBlock, PresentationInline, PresentationTableRow, PresentationTableCell, PresentationListItem } from '../js/semantic.js'
 
-await init()
+await init({ math: true })
 
 type Point = { line: number; column: number; offset: number }
 type Expected = { type: string; tagName?: string; value?: string; position?: { start: Point; end: Point };

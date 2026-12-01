@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { init, MarkdownDocument } from '../js/index.js'
 
-await init()
+await init({ math: true })
 
 const options = { gfm: true, cjk: true, math: true }
 const range = (start, end) => ({ start, end })

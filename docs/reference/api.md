@@ -1,38 +1,45 @@
 # API reference
 
-The package exports `init`, `MarkdownDocument`, `memoryBytes`, `Kind` and `CAPTURES`, with types in `js/index.d.ts` and `js/semantic.d.ts`. It is an ES module. Every call except `init` is synchronous.
+The package exports `init`, `initMath`, `MarkdownDocument`, `memoryBytes`, `Kind` and `CAPTURES`, with types in `js/index.d.ts` and `js/semantic.d.ts`. It is an ES module. Every call except `init` and `initMath` is synchronous.
 
 The package `exports` map also exposes `./tree-sitter-md.wasm`, `./tree-sitter-markdown.wasm`, `./tree-sitter-markdown-math.wasm` and `./package.json`. The deprecated `./tree-sitter-markdown-chat.wasm` resolves to the math file.
 
 All offsets are UTF-16 code units, the units of JavaScript strings. Rows are zero-based.
 
-## `init(options?)`
+## `init(options?)` and `initMath(mathGrammar?)`
 
 ```ts
 function init(options?: {
 	grammar?: URL | string | Response | Promise<Response> | ArrayBuffer | ArrayBufferView | Language
+	math?: boolean
 	mathGrammar?: URL | string | Response | Promise<Response> | ArrayBuffer | ArrayBufferView | Language
 	/** @deprecated Renamed to `mathGrammar`. */
 	chatGrammar?: URL | string | Response | Promise<Response> | ArrayBuffer | ArrayBufferView | Language
 	resolver?: URL | string | Response | Promise<Response> | ArrayBuffer | ArrayBufferView | WebAssembly.Module
 }): Promise<void>
+
+function initMath(
+	mathGrammar?: URL | string | Response | Promise<Response> | ArrayBuffer | ArrayBufferView | Language,
+): Promise<void>
 ```
 
-Loads the grammars and the resolver into the host's `web-tree-sitter` runtime. Call it once, before any `MarkdownDocument`.
+Loads the base block grammar and the inline resolver into the host's `web-tree-sitter` runtime. Call `init()` once before any `MarkdownDocument`.
+
+By default `init()` skips `tree-sitter-markdown-math.wasm`. Pass `math: true` or `mathGrammar` to `init()`, or call `initMath()` later, before constructing `new MarkdownDocument({ math: true })`.
 
 | Option | Loads | Default |
 | --- | --- | --- |
 | `grammar` | The base block grammar (ABI `>= 15`, metadata version `>= 0.2.0`). A `Language` that the host already loaded is used as is. | `../tree-sitter-markdown.wasm`, relative to `js/index.js`. |
-| `mathGrammar` | The math block grammar, used by documents with `math: true` (ABI `>= 15`, metadata version `>= 0.2.0`). Accepts the same inputs. | `../tree-sitter-markdown-math.wasm`. |
+| `math` | When `true`, also loads the default math block grammar during `init()`. | `false`. |
+| `mathGrammar` | The math block grammar, used by documents with `math: true` (ABI `>= 15`, metadata version `>= 0.2.0`). Accepts the same inputs. Passing it also loads math during `init()`. | `../tree-sitter-markdown-math.wasm` when `math: true` or `initMath()` is called. |
 | `chatGrammar` | Deprecated name of `mathGrammar`, read only when `mathGrammar` is absent. Removed in the next release. | |
 | `resolver` | The inline resolver, loaded as a tree-sitter-x extension. | `../tree-sitter-md.wasm`. |
 
-- Custom grammars supplied via `grammar`, `mathGrammar`, or `chatGrammar` must report ABI `>= 15` and grammar metadata version `>= 0.2.0` so `gfm: false` can configure the block scanner; older grammars are rejected during `init`.
-
+- Custom grammars supplied via `grammar`, `mathGrammar`, `chatGrammar`, or `initMath` must report ABI `>= 15` and grammar metadata version `>= 0.2.0` so `gfm: false` can configure the block scanner; older grammars are rejected during `init` / `initMath`.
 - A default `file:` URL is read with `node:fs/promises`. Any other URL is fetched.
-- Repeated and concurrent calls share the first call's promise, and later options are ignored. A failed call clears that promise, so a retry runs again.
+- Repeated and concurrent `init()` calls share the base load promise; passing `math: true` or `mathGrammar` on a later `init()` call (or calling `initMath()`) still loads the math grammar if it has not loaded yet. A failed load clears its promise, so a retry runs again.
 - `options` must be a plain object. Anything else throws `TypeError: tree-sitter-md: init expects { grammar, resolver }`.
-- `init` calls `Parser.init()` itself. Calling `Parser.init()` first is safe.
+- `init` and `initMath` call `Parser.init()` themselves. Calling `Parser.init()` first is safe.
 
 ## `new MarkdownDocument(options?)`
 
@@ -42,7 +49,7 @@ new MarkdownDocument(options?: { gfm?: boolean; frontmatter?: boolean; cjk?: boo
 
 Defaults are `gfm: true`, `frontmatter: false`, `cjk: false`, `math: false`. See [Supported syntax](syntax.md#options). The options are fixed for the life of the document. A document with `math: true` parses with the math grammar. Documents do not share parser state.
 
-The constructor throws `Error: tree-sitter-md: call init() first` before `init` has resolved.
+The constructor throws `Error: tree-sitter-md: call init() first` before `init` has resolved, and `Error: tree-sitter-md: call init({ math: true }) or initMath() before constructing a math document` when `math: true` is requested before the math grammar is loaded.
 
 ### Text
 
@@ -50,11 +57,14 @@ The constructor throws `Error: tree-sitter-md: call init() first` before `init` 
 | --- | --- |
 | `setText(text)` | Replaces the whole text and parses it. Throws `TypeError` if `text` is not a string. |
 | `edit(start, oldEnd, inserted)` | Replaces `[start, oldEnd)` with `inserted`, then reparses incrementally. Throws `TypeError` unless both offsets are safe integers with `0 <= start <= oldEnd <= length` and `inserted` is a string. The first `edit` on a new empty document needs no `setText`. |
+| `editBatch(edits)` | Applies an array of non-overlapping `{ start, oldEnd, inserted }` pre-edit UTF-16 splices in one native parse transaction and advances `revision` by one. |
+| `sourceSlice(from, to)` | Returns the raw UTF-16 substring `[from, to)` without materializing the full document buffer. |
 | `reparse()` | Reparses unchanged text. Call it once in idle time after `setText` so the first `edit` stays cheap. |
 | `lineCount` | Number of rows. |
 | `rowStart(row)` | Offset of the first code unit of `row`. |
+| `stats()` | Returns cumulative native incremental-maintenance counters (`unitsMoved`, `linesShifted`, `refRebuilds`, `fmScans`, `defsVisited`). |
 
-`setText` and `edit` each advance the document `revision` by one. Received text keeps NUL, BOM, CRLF and lone surrogate units. They are separate from the normalization the parser applies internally.
+`setText`, `edit`, and `editBatch` each advance the document `revision` by one. Received text keeps NUL, BOM, CRLF and lone surrogate units. They are separate from the normalization the parser applies internally.
 
 ### Records for editors
 
@@ -75,7 +85,7 @@ Inline constructs resolve lazily, only for the leaf blocks that intersect the re
 | Member | Returns |
 | --- | --- |
 | `semantics()` | A `SemanticSnapshot`: the exact tree of the complete document. |
-| `presentation({ input })` | A `PresentationSnapshot`. `input` is `'open'` (more text may follow) or `'ended'`. Any other value throws `TypeError: tree-sitter-md: presentation expects { input: open \| ended }`. |
+| `presentation({ input, source? })` | A `PresentationSnapshot`. `input` is `'open'` (more text may follow) or `'ended'`. Passing an optional `source` string of matching length lets hosts skip reading back the native UTF-16 source buffer. Any other value throws `TypeError`. |
 
 Both materialize the whole document, so they cost more than a viewport read. A snapshot is owned. It stays valid after later edits, memory growth and `dispose()`. The types and field meanings are in [Snapshots](snapshots.md).
 

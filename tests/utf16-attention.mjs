@@ -18,9 +18,9 @@ test('native UTF16 attention bridge has no sanitizer or lifetime errors', {
     const binary = join(scratch, 'attention')
     const flags = ['-std=c11', '-g', '-O1', '-ffunction-sections', '-fdata-sections', '-fsanitize=address,undefined',
       '-fno-omit-frame-pointer', '-D_POSIX_C_SOURCE=200809L', '-D_DEFAULT_SOURCE', '-Isrc', '-Ivendor/cmark', '-Ivendor/tree-sitter/include']
-    const sources = ['allocator', 'buffer', 'cmark_ctype', 'houdini_html_u', 'inlines', 'node', 'references', 'scanners', 'utf8']
+    const sources = ['allocator', 'buffer', 'cmark_ctype', 'houdini_html_u', 'inlines', 'node', 'refdef', 'references', 'scanners', 'utf8']
     const linker = process.platform === 'darwin' ? '-Wl,-dead_strip' : '-Wl,--gc-sections'
-    const args = flags.concat(['tests/utf16-attention.c', 'src/leaf.c', 'src/autolink.c'], sources.map(name => `vendor/cmark/${name}.c`), [linker, '-o', binary])
+    const args = flags.concat(['tests/utf16-attention.c', 'src/leaf.c', 'src/text.c', 'src/autolink.c', 'src/gfm.c'], sources.map(name => `vendor/cmark/${name}.c`), [linker, '-o', binary])
     const built = spawnSync(compiler, args, { cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 60_000 })
     assert.equal(built.status, 0, built.stderr || built.error?.message)
     const run = spawnSync(binary, [], { encoding: 'utf8', timeout: 60_000,

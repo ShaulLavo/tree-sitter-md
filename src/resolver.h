@@ -2,6 +2,7 @@
 #define TSMD_RESOLVER_H
 #include "inlines.h"
 #include "node.h"
+#include "text.h"
 #include "tree_sitter/api.h"
 #include "../grammar/src/tree_sitter/parser.h"
 #include <stdbool.h>
@@ -18,7 +19,7 @@ typedef struct {
 } Labels;
 typedef struct {
   char *text;
-  const uint16_t *source;
+  const TextSeq *source;
   uint32_t n, cap;
   uint32_t source_end;
   Words starts, ends;
@@ -36,9 +37,18 @@ typedef struct Cache {
 } Cache;
 #include "ids.h"
 typedef struct Document {
-  uint16_t *text, *source, *input;
-  uint32_t len, cap, raw_cap, input_len, input_cap;
-  Words lines, out, spare;
+  TextSeq seq;
+  uint16_t *input;
+  uint32_t len, input_len, input_cap;
+  uint16_t *source_flat;
+  uint32_t source_flat_cap;
+  bool source_flat_valid;
+  uint16_t *slice_buf;
+  uint32_t slice_cap;
+  uint32_t *batch_meta;
+  uint32_t batch_cap;
+  uint16_t *ts_read_buf;
+  Words out, spare;
   TSParser *parser;
   const TSLanguage *base_language;
   TSLanguage cm_language;
@@ -48,15 +58,22 @@ typedef struct Document {
   struct Document *footnote_parent;
   const uint32_t *footnote_origins;
   uint32_t footnote_start;
+  bool fm_has_open;
+  uint16_t fm_marker;
+  uint32_t fm_end_row;
   uint32_t metadata_end;
   Leaf leaf;
   DefSource *sources;
   uint32_t source_count, source_cap;
+  bool defs_dirty;
   cmark_reference_map *defs;
   Cache **cache;
   uint32_t cache_count, epoch;
   char *semantic;
   uint32_t semantic_len;
+  uint64_t ref_rebuilds;
+  uint64_t fm_scans;
+  uint64_t defs_visited;
 } Document;
 enum {
   P = 1,
@@ -112,6 +129,12 @@ void inline_resolve(Leaf *leaf, int kind, bool gfm, bool cjk, bool math, cmark_r
                     Labels *deps);
 void autolinks(Leaf *leaf, uint32_t a, uint32_t b, Words *out, bool cjk);
 void highlights(Document *d);
+static inline uint16_t text_at(const Document *d, uint32_t pos) {
+  return text_seq_at(&d->seq, pos);
+}
+static inline uint16_t text_raw_at(const Document *d, uint32_t pos) {
+  return text_seq_raw_at(&d->seq, pos);
+}
 static inline uint32_t start(TSNode n) { return ts_node_start_byte(n) / 2; }
 static inline uint32_t end(TSNode n) { return ts_node_end_byte(n) / 2; }
 static inline bool ws(uint16_t c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }

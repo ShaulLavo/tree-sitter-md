@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { init, MarkdownDocument } from '../js/index.js'
 import type { SemanticBlock } from '../js/semantic.js'
 
-await init()
+await init({ math: true })
 
 function blocks(source: string): readonly SemanticBlock[] {
   const document = new MarkdownDocument({ gfm: true, cjk: true, math: true })

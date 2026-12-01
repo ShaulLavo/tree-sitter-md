@@ -6,7 +6,7 @@ import { init, MarkdownDocument } from '../js/index.js'
 import { semanticHtml } from './semantic-html.mjs'
 import type { PresentationBlock, SemanticBlock } from '../js/semantic.js'
 
-await init()
+await init({ math: true })
 const cases: { id: string; source: string; sourceIdentity: { utf16Units: number; utf16LeSha256: string }; oracleGfmHtml: string }[] =
   JSON.parse(readFileSync(new URL('./fixtures/pipe-table-header.json', import.meta.url), 'utf8'))
 const controls: { source: string; html: string }[] =

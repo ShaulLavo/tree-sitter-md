@@ -5,7 +5,7 @@ import manifest from './streaming/fixtures.mjs'
 import { CORPUS_PROVENANCE, SCHEDULE_SEEDS, loadQualificationCorpus, seededSchedule } from './streaming/corpus.mjs'
 import { firstDifference, runStreamingQualification } from './streaming/qualification.mjs'
 
-await init()
+await init({ math: true })
 const corpus = loadQualificationCorpus()
 const report = runStreamingQualification(MarkdownDocument, manifest, { corpus })
 

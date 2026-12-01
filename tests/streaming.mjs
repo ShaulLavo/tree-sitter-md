@@ -7,7 +7,7 @@ import manifest from './streaming/fixtures.mjs'
 import { chunksFor, runFixtureMatrix, validateFixtureManifest } from './streaming/driver.mjs'
 
 validateFixtureManifest(manifest)
-await init()
+await init({ math: true })
 const report = runFixtureMatrix(MarkdownDocument, manifest)
 
 test('native presentation matches every authored streaming checkpoint', () => {

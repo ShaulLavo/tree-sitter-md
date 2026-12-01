@@ -4,7 +4,7 @@ import spec from '../bench/node_modules/commonmark-spec/index.js'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { init, MarkdownDocument } from '../js/index.js'
-import { decodeSemanticRoot } from '../js/semantic.js'
+import { decodeSemanticRoot } from './semantic-validator.mjs'
 import { semanticHtml } from './semantic-html.mjs'
 
 await init()

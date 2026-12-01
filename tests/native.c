@@ -34,12 +34,16 @@ static void presentation_equal(Document *incremental, Document *fresh) {
     tsmd_semantic_release(incremental);
   }
 }
+uint16_t *tsmd_source(Document *);
 static void source_equal(Document *d, const uint16_t *source, uint32_t length) {
   assert(d->len == length);
-  assert(d->source != d->text);
-  assert(!memcmp(d->source, source, length * sizeof(uint16_t)));
-  for (uint32_t i = 0; i < length; i++)
-    assert(d->text[i] == (source[i] ? source[i] : 0xfffd));
+  assert(d->seq.len == length);
+  if (length)
+    assert(!memcmp(tsmd_source(d), source, length * sizeof(uint16_t)));
+  for (uint32_t i = 0; i < length; i++) {
+    assert(text_raw_at(d, i) == source[i]);
+    assert(text_at(d, i) == (source[i] ? source[i] : 0xfffd));
+  }
 }
 static void source_ownership(void) {
   Document *d = test_document(13);

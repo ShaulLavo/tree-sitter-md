@@ -2,18 +2,18 @@
 
 uint32_t gfm_authored_end(Document *d, uint32_t a, uint32_t limit) {
   uint32_t b = limit;
-  while (b > a && ws(d->text[b - 1]))
+  while (b > a && ws(text_at(d, b - 1)))
     b--;
-  while (b < limit && (d->text[b] == ' ' || d->text[b] == '\t'))
+  while (b < limit && (text_at(d, b) == ' ' || text_at(d, b) == '\t'))
     b++;
   return b;
 }
 
 static void push_cell_bounds(Document *d, Words *out, uint32_t a, uint32_t b, uint32_t from,
                              uint32_t to) {
-  while (a < b && ws(d->text[a]))
+  while (a < b && ws(text_at(d, a)))
     a++;
-  while (b > a && ws(d->text[b - 1]))
+  while (b > a && ws(text_at(d, b - 1)))
     b--;
   word(out, a);
   word(out, b);
@@ -22,11 +22,11 @@ static void push_cell_bounds(Document *d, Words *out, uint32_t a, uint32_t b, ui
 }
 
 static bool has_unescaped_trailing_pipe(Document *d, uint32_t a, uint32_t b) {
-  if (b <= a || d->text[b - 1] != '|')
+  if (b <= a || text_at(d, b - 1) != '|')
     return false;
   uint32_t escapes = 0;
   uint32_t at = b - 1;
-  while (at > a && d->text[--at] == '\\')
+  while (at > a && text_at(d, --at) == '\\')
     escapes++;
   return (escapes % 2) == 0;
 }
@@ -36,22 +36,23 @@ void gfm_split_table_cells(Document *d, TSNode row, Words *out) {
   uint32_t a = start(row);
   uint32_t b = gfm_authored_end(d, a, end(row));
   uint32_t finish = b;
-  while (a < b && ws(d->text[a]))
+  while (a < b && ws(text_at(d, a)))
     a++;
   uint32_t owner = a;
-  while (b > a && ws(d->text[b - 1]))
+  while (b > a && ws(text_at(d, b - 1)))
     b--;
-  if (a < b && d->text[a] == '|')
+  if (a < b && text_at(d, a) == '|')
     a++;
   if (has_unescaped_trailing_pipe(d, a, b))
     b--;
   uint32_t from = a;
   for (; a < b; a++) {
-    if (d->text[a] == '\\' && a + 1 < b) {
+    uint16_t ch = text_at(d, a);
+    if (ch == '\\' && a + 1 < b) {
       a++;
       continue;
     }
-    if (d->text[a] != '|')
+    if (ch != '|')
       continue;
     push_cell_bounds(d, out, from, a, owner, a);
     from = a + 1;
@@ -84,14 +85,15 @@ void gfm_leaf_table_cell(Document *d, uint32_t a, uint32_t b) {
 bool gfm_blank_between(Document *d, uint32_t a, uint32_t b) {
   uint32_t lines = 0;
   for (; a < b; a++) {
-    if (d->text[a] == '\r') {
+    uint16_t ch = text_at(d, a);
+    if (ch == '\r') {
       if (++lines > 1)
         return true;
-      if (a + 1 < b && d->text[a + 1] == '\n')
+      if (a + 1 < b && text_at(d, a + 1) == '\n')
         a++;
       continue;
     }
-    if (d->text[a] == '\n' && ++lines > 1)
+    if (ch == '\n' && ++lines > 1)
       return true;
   }
   return false;
