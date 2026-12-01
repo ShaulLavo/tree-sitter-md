@@ -1,6 +1,6 @@
 import { init, initMath, MarkdownDocument } from '../../js/index.js'
 import type {
-  DocumentStats, TextSplice,
+  DocumentStats, LinkTarget, TextSplice,
   PresentationBlock, PresentationInline, PresentationInput, PresentationRoot,
   PresentationSnapshot, SemanticInline, SemanticRoot,
 } from '../../js/index.js'
@@ -117,6 +117,7 @@ document.editBatch(batch)
 const slice: string = document.sourceSlice(0, 1)
 const stats: DocumentStats = document.stats()
 const unitsMoved: number = stats.unitsMoved
+const targets: LinkTarget[] = document.linkTargets(0, 1)
 const openWithSource = document.presentation({ input: 'open', source: slice })
 const endedWithSource = document.presentation({ input: 'ended', source: slice })
-void [initPromise, mathInitPromise, unitsMoved, openWithSource, endedWithSource]
+void [initPromise, mathInitPromise, unitsMoved, targets, openWithSource, endedWithSource]

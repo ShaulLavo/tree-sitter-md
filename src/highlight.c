@@ -17,7 +17,7 @@ static void link_caps(Document *d, uint32_t at, uint32_t s, uint32_t e) {
       break;
     }
   }
-  if (!label || text_at(d, s) == '<') {
+  if (!label || text_at(d, s) == '<' || (label[0] == s && label[1] == e)) {
     cap(&d->out, s, e, 5);
     return;
   }

@@ -120,7 +120,7 @@ grep -oE "type: '[A-Za-z' |]+'" js/semantic.d.ts | sed "s/type: //" | tr -d "' "
 | `CodeInfo` | 36 | 0 |
 | `TaskMark` | 37 | 0 |
 | `TableDelimiterRow` | 38 | 0 |
-| `LinkText` | 39 | 0. The text inside the brackets of a link or image. |
+| `LinkText` | 39 | 0. The visible label text of a link or image (inside brackets, inside angle brackets for autolinks, or the full span for bare GFM autolinks). |
 
 Kinds 1 to 20 are constructs. Kinds 32 and up are marks inside a construct.
 

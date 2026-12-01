@@ -300,6 +300,49 @@ export class MarkdownDocument {
   injections(from, to) {
     return read(this.#active(), wasm.tsmd_injections(this.#handle, from, to))
   }
+  /** Resolved link targets intersecting `[from, to)` without scanning outside the requested range. */
+  linkTargets(from, to) {
+    const handle = this.#active()
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < 0) {
+      throw new TypeError('tree-sitter-md: linkTargets requires non-negative UTF-16 integer bounds')
+    }
+    const end = Math.min(to, this.#length)
+    if (from >= end) return []
+    const count = wasm.tsmd_link_targets(handle, from, end) >>> 0
+    if (count === 0) return []
+    const spansPtr = wasm.tsmd_link_spans(handle) >>> 0
+    const urlsPtr = wasm.tsmd_link_urls(handle) >>> 0
+    const urlsLen = wasm.tsmd_link_urls_len(handle) >>> 0
+    const memory = heap().buffer
+    const spansBytes = count * 24
+    if (spansPtr > memory.byteLength - spansBytes || urlsPtr > memory.byteLength - urlsLen) {
+      throw new TypeError('tree-sitter-md: invalid link target buffer')
+    }
+    const spans = new Uint32Array(memory, spansPtr, count * 6)
+    const mustCopy =
+      memory.resizable ||
+      (typeof SharedArrayBuffer !== 'undefined' && memory instanceof SharedArrayBuffer)
+    const rawUrls = urlsLen ? new Uint8Array(memory, urlsPtr, urlsLen) : null
+    const urlBytes = rawUrls ? (mustCopy ? rawUrls.slice() : rawUrls) : null
+    const result = new Array(count)
+    for (let i = 0; i < count; i++) {
+      const base = i * 6
+      const urlOff = spans[base + 4]
+      const urlLen = spans[base + 5]
+      if (urlOff > urlsLen || urlLen > urlsLen - urlOff) {
+        throw new TypeError('tree-sitter-md: invalid link target URL span')
+      }
+      const url = urlLen && urlBytes ? utf8Decoder.decode(urlBytes.subarray(urlOff, urlOff + urlLen)) : ''
+      result[i] = {
+        start: spans[base],
+        end: spans[base + 1],
+        labelStart: spans[base + 2],
+        labelEnd: spans[base + 3],
+        url,
+      }
+    }
+    return result
+  }
   rowStart(row) {
     return wasm.tsmd_row_start(this.#active(), row)
   }

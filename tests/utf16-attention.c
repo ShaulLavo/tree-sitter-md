@@ -11,7 +11,7 @@ static void check(uint16_t *source, uint32_t length, bool cjk, uint32_t from) {
   cmark_reference_map *defs = cmark_reference_map_new(cmark_get_default_mem_allocator());
   Words records = {0};
   Labels deps = {0};
-  inline_resolve(&document.leaf, PARAGRAPH, true, cjk, false, defs, &records, &deps);
+  inline_resolve(&document.leaf, PARAGRAPH, true, cjk, false, defs, &records, NULL, &deps);
   uint32_t found = 0;
   for (uint32_t i = 0; i < records.n; i += 4) {
     if (records.v[i + 2] != STRONG) continue;

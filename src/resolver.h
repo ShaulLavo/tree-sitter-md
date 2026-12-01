@@ -28,10 +28,16 @@ typedef struct {
   uint32_t start, end;
   cmark_reference_map *map;
 } DefSource;
+typedef struct {
+  Words spans;
+  char *urls;
+  uint32_t url_len, url_cap;
+} LinkTargets;
 typedef struct Cache {
   uint64_t key;
   uint32_t used;
   Words items;
+  LinkTargets links;
   Labels deps;
   struct Cache *next;
 } Cache;
@@ -50,6 +56,7 @@ typedef struct Document {
   uint16_t *ts_read_buf;
   uint16_t ts_pair[2];
   Words out, spare;
+  LinkTargets link_out;
   TSParser *parser;
   const TSLanguage *base_language;
   TSLanguage cm_language;
@@ -110,6 +117,8 @@ enum { PARAGRAPH, SETEXT, ATX, TABLE_LEAF, STANDALONE_TASK_LEAF };
 void reserve(void **p, uint32_t *cap, uint32_t n, size_t size);
 void word(Words *v, uint32_t x);
 void record(Words *v, uint32_t a, uint32_t b, uint32_t kind, uint32_t extra);
+void link_target(LinkTargets *t, uint32_t start, uint32_t end, uint32_t label_start,
+                 uint32_t label_end, const char *url, uint32_t url_len);
 bool footnote_lazy_continuation(Document *d, uint32_t at);
 bool leaf_lazy_definition_line(Document *d, TSNode paragraph);
 uint32_t source_column(Document *d, uint32_t at);
@@ -127,7 +136,7 @@ void leaf_build_with_task(Document *d, TSNode node, int kind, GfmTaskItem task);
 void leaf_single(Document *d, uint32_t a, uint32_t b);
 uint32_t strip_definitions(Leaf *leaf, cmark_reference_map *map, Words *records);
 void inline_resolve(Leaf *leaf, int kind, bool gfm, bool cjk, bool math, cmark_reference_map *defs, Words *out,
-                    Labels *deps);
+                    LinkTargets *links, Labels *deps);
 void autolinks(Leaf *leaf, uint32_t a, uint32_t b, Words *out, bool cjk);
 void highlights(Document *d);
 static inline uint16_t text_at(const Document *d, uint32_t pos) {

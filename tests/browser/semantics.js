@@ -76,6 +76,13 @@ async function run() {
     memory.grow(1)
     check(doc.semantics().revision === 2, 'Semantics failed after edit and growth')
     check(doc.presentation({ input: 'ended' }).source === '**new**\n\nASCII café 中文 😀\0 end\n', 'Presentation failed after edit/growth')
+    doc.setText('See [docs][r] and www.example.com and alice@example.com\n\n[r]: https://example.com/docs\n')
+    const linkTargets = doc.linkTargets(0, 56)
+    equal(
+      linkTargets.map((item) => item.url),
+      ['https://example.com/docs', 'http://www.example.com', 'mailto:alice@example.com'],
+      'Browser linkTargets failed over resizable memory',
+    )
     doc.setText('**outside *inside')
     const live = doc.presentation({ input: 'open' })
     const strong = live.root.children[0].children[0]

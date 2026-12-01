@@ -17,6 +17,14 @@ export interface TextSplice {
   readonly inserted: string
 }
 
+export interface LinkTarget {
+  readonly start: number
+  readonly end: number
+  readonly labelStart: number
+  readonly labelEnd: number
+  readonly url: string
+}
+
 export interface DocumentStats {
   readonly unitsMoved: number
   readonly linesShifted: number
@@ -58,6 +66,7 @@ export declare class MarkdownDocument {
   highlights(from: number, to: number): Uint32Array
   folds(from: number, to: number): Uint32Array
   injections(from: number, to: number): Uint32Array
+  linkTargets(from: number, to: number): LinkTarget[]
   rowStart(row: number): number
   readonly lineCount: number
   stats(): DocumentStats
