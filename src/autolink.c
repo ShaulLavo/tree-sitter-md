@@ -359,7 +359,7 @@ void autolinks(Leaf *l, uint32_t a, uint32_t b, Words *out, bool cjk) {
       continue;
     if (finish <= begin)
       continue;
-    record(out, l->starts.v[a + begin], l->ends.v[a + finish - 1], A, 0);
+    record(out, l->starts.v[a + begin], l->ends.v[a + finish - 1], A, data[i] == '@');
     consumed = finish;
     i = finish - 1;
   }

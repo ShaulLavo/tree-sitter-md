@@ -282,3 +282,36 @@ test('linkTargets strictly scopes to [from, to), validates bounds, and stays O(v
     doc.dispose()
   }
 })
+
+test('linkTargets preserves email vs www classification, leading U+FEFF, and linear scaling on fallback autolinks', () => {
+  const edgeText = [
+    'Contact: #www.alice@example.com',
+    'User path: (www.example.com/@alice) and www.example.com/@bob',
+    'BOM url: [x](<&#xFEFF;abc>)',
+  ].join('\n\n')
+
+  const doc = new MarkdownDocument({ gfm: true })
+  try {
+    doc.setText(edgeText)
+    const targets = assertLinksMatchSemantics(doc, edgeText)
+    assert.deepEqual(
+      targets.map((t) => t.url),
+      [
+        'mailto:www.alice@example.com',
+        'http://www.example.com/@alice',
+        'http://www.example.com/@bob',
+        '\ufeffabc',
+      ],
+    )
+
+    // Dense fallback autolink paragraph with entity splits must stay linear.
+    const dense = `[${'www.example.com/a&amp;b '.repeat(4000)}]`
+    doc.setText(dense)
+    const denseTargets = doc.linkTargets(0, dense.length)
+    assert.equal(denseTargets.length, 4000)
+    assert.equal(denseTargets[0].url, 'http://www.example.com/a&b')
+    assert.equal(denseTargets[3999].url, 'http://www.example.com/a&b')
+  } finally {
+    doc.dispose()
+  }
+})

@@ -381,7 +381,8 @@ static void decoded_part(cmark_strbuf *out, Leaf *l, cmark_node *first, cmark_no
   }
 }
 static void text_part(Semantic *s, Leaf *l, cmark_node *first, cmark_node *last,
-                      uint32_t offset, uint32_t a, uint32_t b, bool link, bool *first_out) {
+                      uint32_t offset, uint32_t a, uint32_t b, bool link, bool is_email,
+                      bool *first_out) {
   if (a >= b) return;
   cmark_strbuf value = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
   // Nodes use body-relative bytes; leaf mappings include the stripped definitions.
@@ -396,15 +397,15 @@ static void text_part(Semantic *s, Leaf *l, cmark_node *first, cmark_node *last,
   }
   begin(s, "link", start_pos, end_pos); put(s, ",\"url\":");
   cmark_strbuf url = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
-  if (value.size >= 4 && !strncasecmp((char *)value.ptr, "www.", 4)) cmark_strbuf_puts(&url, "http://");
-  if (memchr(value.ptr, '@', value.size) && !memchr(value.ptr, ':', value.size)) cmark_strbuf_puts(&url, "mailto:");
+  if (is_email) cmark_strbuf_puts(&url, "mailto:");
+  else if (value.size >= 4 && !strncasecmp((char *)value.ptr, "www.", 4)) cmark_strbuf_puts(&url, "http://");
   cmark_strbuf_put(&url, value.ptr, value.size); string(s, url.ptr, url.size);
   put(s, ",\"origin\":\"gfm-autolink\",\"sourceValue\":");
   literal_string(s, (unsigned char *)l->text + offset + a, b - a, start_pos, end_pos);
   cmark_strbuf_clear(&url);
   const unsigned char *source = (unsigned char *)l->text + offset + a;
-  if (b - a >= 4 && !strncasecmp((char *)source, "www.", 4)) cmark_strbuf_puts(&url, "http://");
-  else if (memchr(source, '@', b - a) && !memchr(source, ':', b - a)) cmark_strbuf_puts(&url, "mailto:");
+  if (is_email) cmark_strbuf_puts(&url, "mailto:");
+  else if (b - a >= 4 && !strncasecmp((char *)source, "www.", 4)) cmark_strbuf_puts(&url, "http://");
   cmark_strbuf_put(&url, source, b - a);
   put(s, ",\"sourceUrl\":"); literal_string(s, url.ptr, url.size, start_pos, end_pos);
   put(s, ",\"title\":null,\"children\":["); text_value(s, start_pos, end_pos, value.ptr, value.size, positions.v); put(s, "]}");
@@ -421,10 +422,10 @@ static cmark_node *text_nodes(Semantic *s, Leaf *l, cmark_node *n, uint32_t offs
     uint32_t x = leaf_byte(l, links.v[i], offset + at, offset + b) - offset;
     uint32_t y = x;
     while (offset + y < l->n && l->ends.v[offset + y] <= links.v[i + 1]) y++;
-    text_part(s, l, n, last, offset, at, x, false, first);
-    text_part(s, l, n, last, offset, x, y, true, first); at = y;
+    text_part(s, l, n, last, offset, at, x, false, false, first);
+    text_part(s, l, n, last, offset, x, y, true, links.v[i + 3] != 0, first); at = y;
   }
-  text_part(s, l, n, last, offset, at, b, false, first);
+  text_part(s, l, n, last, offset, at, b, false, false, first);
   free(links.v); return last;
 }
 static void inline_children(Semantic *s, Leaf *l, cmark_node *n, uint32_t offset, bool in_link) {
@@ -435,7 +436,7 @@ static void inline_children(Semantic *s, Leaf *l, cmark_node *n, uint32_t offset
     }
     if (n->type == CMARK_NODE_TEXT && !n->len) continue;
     if (n->flags & CMARK_NODE__GFM_AUTOLINK) {
-      text_part(s, l, n->first_child, n->last_child, offset, n->source_start, n->source_end, true, &first);
+      text_part(s, l, n->first_child, n->last_child, offset, n->source_start, n->source_end, true, false, &first);
       continue;
     }
     if (s->d->gfm && !in_link && n->type == CMARK_NODE_TEXT) {

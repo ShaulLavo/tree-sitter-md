@@ -7,6 +7,7 @@ import { decodePresentation, decodeSemanticRoot } from './semantic.js'
 export { Kind, CAPTURES } from './constants.js'
 
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
+const urlDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 let wasm = null
 let language = null
@@ -322,8 +323,8 @@ export class MarkdownDocument {
     const mustCopy =
       memory.resizable ||
       (typeof SharedArrayBuffer !== 'undefined' && memory instanceof SharedArrayBuffer)
-    const rawUrls = urlsLen ? new Uint8Array(memory, urlsPtr, urlsLen) : null
-    const urlBytes = rawUrls ? (mustCopy ? rawUrls.slice() : rawUrls) : null
+    let urlBytes = urlsLen ? new Uint8Array(memory, urlsPtr, urlsLen) : null
+    if (urlBytes && mustCopy) urlBytes = urlBytes.slice()
     const result = new Array(count)
     for (let i = 0; i < count; i++) {
       const base = i * 6
@@ -332,7 +333,7 @@ export class MarkdownDocument {
       if (urlOff > urlsLen || urlLen > urlsLen - urlOff) {
         throw new TypeError('tree-sitter-md: invalid link target URL span')
       }
-      const url = urlLen && urlBytes ? utf8Decoder.decode(urlBytes.subarray(urlOff, urlOff + urlLen)) : ''
+      const url = urlLen && urlBytes ? urlDecoder.decode(urlBytes.subarray(urlOff, urlOff + urlLen)) : ''
       result[i] = {
         start: spans[base],
         end: spans[base + 1],
