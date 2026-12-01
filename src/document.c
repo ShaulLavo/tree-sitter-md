@@ -395,17 +395,39 @@ static uint32_t item_end(Document *d, TSNode n) {
     e--;
   return e;
 }
+static void emit_continuation_marks_limit(Document *d, TSNode n, uint32_t limit) {
+  if (start(n) >= limit)
+    return;
+  if (is(n, d->ids.block_continuation)) {
+    uint32_t stop = end(n) < limit ? end(n) : limit;
+    for (uint32_t at = start(n); at < stop; at++)
+      if (d->text[at] == '>')
+        record(&d->out, at, at + 1, QUOTE_MARK, 0);
+    return;
+  }
+  for (uint32_t j = 0; j < ts_node_named_child_count(n); j++)
+    emit_continuation_marks_limit(d, ts_node_named_child(n, j), limit);
+}
 static void emit_plain_table_quote_marks(Document *d, TSNode table) {
+  bool in_quote = false;
+  for (TSNode p = ts_node_parent(table); !ts_node_is_null(p); p = ts_node_parent(p)) {
+    if (is(p, d->ids.block_quote)) {
+      in_quote = true;
+      break;
+    }
+  }
+  if (!in_quote)
+    return;
   uint32_t limit = gfm_plain_table_span(d, table).end;
   TSNode cur = table;
   while (!ts_node_is_null(cur) && start(cur) < limit) {
-    emit_nested_quote_marks(d, cur);
+    emit_continuation_marks_limit(d, cur, limit);
     if (end(cur) >= limit)
       break;
     cur = ts_node_next_named_sibling(cur);
   }
 }
-static bool emit(Document *d, TSNode n) {
+static bool emit(Document *d, TSNode n, uint32_t from, uint32_t to) {
   Ids *i = &d->ids;
   uint16_t id = ts_node_symbol(n);
   uint32_t s = start(n), e = end(n);
@@ -456,7 +478,7 @@ static bool emit(Document *d, TSNode n) {
   if (id == i->indented_code_block) {
     uint32_t resume = 0;
     if (gfm_consumed_by_plain_table(d, n, NULL, &resume)) {
-      if (resume)
+      if (resume && resume < to && e > from)
         record(&d->out, resume, e, CODE, 0);
       return false;
     }
@@ -583,7 +605,7 @@ static void visit(Document *d, TSTreeCursor *c, uint32_t from, uint32_t to, int 
   else if (mode == 2)
     descend = injection(d, n);
   else
-    descend = emit(d, n);
+    descend = emit(d, n, from, to);
   if (!descend || ts_tree_cursor_goto_first_child_for_byte(c, from * 2) < 0)
     return;
   if (mode == 0)

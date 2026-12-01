@@ -416,6 +416,20 @@ test('disabled GFM pipe table merges indented continuation and splits after a bl
       ['*continued*'],
     )
 
+    // Narrow query on the paragraph side of the split must NOT emit the later resumed code block.
+    const leftSide = doc.decorations(20, 21)
+    const leftKinds: number[] = []
+    for (let i = 0; i < leftSide.length; i += 4) leftKinds.push(leftSide[i + 2])
+    assert.ok(leftKinds.includes(Kind.Paragraph))
+    assert.ok(!leftKinds.includes(Kind.CodeBlock))
+
+    // Narrow query on the resumed code side of the split must NOT emit the earlier paragraph.
+    const rightSide = doc.decorations(33, withBlank.length)
+    const rightKinds: number[] = []
+    for (let i = 0; i < rightSide.length; i += 4) rightKinds.push(rightSide[i + 2])
+    assert.ok(rightKinds.includes(Kind.CodeBlock))
+    assert.ok(!rightKinds.includes(Kind.Paragraph))
+
     doc.setText(quoted)
     const q = readAll(doc, quoted)
     assert.equal(q.semantics.root.children[0].type, 'quote')
@@ -428,6 +442,63 @@ test('disabled GFM pipe table merges indented continuation and splits after a bl
       q.records.filter((r) => r.kind === Kind.Emphasis).map((r) => quoted.slice(r.start, r.end)),
       ['*continued*'],
     )
+  } finally {
+    doc.dispose()
+  }
+})
+
+test('split indented code after disabled GFM pipe table preserves container prefixes and list spread', () => {
+  const quotedSplit = '> a | b\n> --- | ---\n>     *continued*\n>\n>     code\n'
+  const quotedExtra = '> a | b\n> --- | ---\n>     *continued*\n>\n>       code2\n'
+  const listSplit = '- a | b\n  --- | ---\n      *continued*\n\n      code\n'
+  const listExtra = '- a | b\n  --- | ---\n      *continued*\n\n        code2\n'
+
+  const doc = new MarkdownDocument({ gfm: false })
+  try {
+    for (const [src, expectedValue] of [
+      [quotedSplit, 'code'],
+      [quotedExtra, '  code2'],
+    ] as const) {
+      doc.setText(src)
+      const state = readAll(doc, src)
+      const quote = state.semantics.root.children[0]
+      assert.equal(quote.type, 'quote')
+      assert.deepEqual(
+        quote.children.map((c) => c.type),
+        ['paragraph', 'code'],
+      )
+      const code = quote.children[1]
+      assert.equal(code.type, 'code')
+      assert.equal(code.value, expectedValue)
+      assert.equal(src.slice(code.range.start, code.range.start + 4), '    ')
+      const codeRecs = state.records.filter((r) => r.kind === Kind.CodeBlock)
+      assert.equal(codeRecs.length, 1)
+      assert.equal(codeRecs[0].start, code.range.start)
+    }
+
+    for (const [src, expectedValue] of [
+      [listSplit, 'code'],
+      [listExtra, '  code2'],
+    ] as const) {
+      doc.setText(src)
+      const state = readAll(doc, src)
+      const list = state.semantics.root.children[0]
+      assert.equal(list.type, 'list')
+      assert.equal(list.spread, true)
+      const item = list.items[0]
+      assert.equal(item.spread, true)
+      assert.deepEqual(
+        item.children.map((c) => c.type),
+        ['paragraph', 'code'],
+      )
+      const code = item.children[1]
+      assert.equal(code.type, 'code')
+      assert.equal(code.value, expectedValue)
+      assert.equal(src.slice(code.range.start, code.range.start + 4), '    ')
+      const codeRecs = state.records.filter((r) => r.kind === Kind.CodeBlock)
+      assert.equal(codeRecs.length, 1)
+      assert.equal(codeRecs[0].start, code.range.start)
+    }
   } finally {
     doc.dispose()
   }

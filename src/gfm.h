@@ -3,7 +3,6 @@
 #include "resolver.h"
 
 typedef struct {
-  TSNode table;
   TSNode end_node;
   uint32_t end;
   uint32_t code_resume;

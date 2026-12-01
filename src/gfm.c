@@ -137,7 +137,8 @@ static uint32_t block_content_end(Document *d, TSNode n) {
   return gfm_authored_end(d, start(n), b);
 }
 
-static bool line_is_blank(Document *d, TSNode node, uint32_t line_start, uint32_t line_end) {
+static uint32_t strip_line_continuation(Document *d, TSNode node, uint32_t line_start,
+                                        uint32_t line_end) {
   uint32_t at = line_start;
   for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
     TSNode c = ts_node_named_child(node, i);
@@ -146,6 +147,11 @@ static bool line_is_blank(Document *d, TSNode node, uint32_t line_start, uint32_
     if (start(c) <= at && end(c) > at && end(c) <= line_end)
       at = end(c);
   }
+  return at;
+}
+
+static bool line_is_blank(Document *d, TSNode node, uint32_t line_start, uint32_t line_end) {
+  uint32_t at = strip_line_continuation(d, node, line_start, line_end);
   while (at < line_end && (d->text[at] == ' ' || d->text[at] == '\t'))
     at++;
   return at == line_end;
@@ -192,7 +198,7 @@ static bool split_indented_code(Document *d, TSNode code, uint32_t *para_end, ui
       while (s_stop < limit && d->text[s_stop] != '\n' && d->text[s_stop] != '\r')
         s_stop++;
       if (!line_is_blank(d, code, scan, s_stop)) {
-        *resume = scan;
+        *resume = strip_line_continuation(d, code, scan, s_stop);
         break;
       }
       scan = next_line_start(d, s_stop, limit);
@@ -203,7 +209,7 @@ static bool split_indented_code(Document *d, TSNode code, uint32_t *para_end, ui
 }
 
 PlainTableSpan gfm_plain_table_span(Document *d, TSNode table) {
-  PlainTableSpan span = {.table = table, .end_node = table, .end = end(table), .code_resume = 0};
+  PlainTableSpan span = {.end_node = table, .end = end(table), .code_resume = 0};
   if (d->gfm || !is(table, d->ids.pipe_table))
     return span;
   uint32_t last_end = block_content_end(d, table);
@@ -241,8 +247,11 @@ bool gfm_consumed_by_plain_table(Document *d, TSNode node, TSNode *owner_table,
     return false;
   if (!is(node, d->ids.indented_code_block) && !is(node, d->ids.paragraph))
     return false;
+  TSNode next = node;
   TSNode cur = ts_node_prev_named_sibling(node);
   while (!ts_node_is_null(cur)) {
+    if (gfm_blank_between(d, block_content_end(d, cur), start(next)))
+      return false;
     if (is(cur, d->ids.pipe_table)) {
       PlainTableSpan span = gfm_plain_table_span(d, cur);
       if (start(node) >= span.end)
@@ -255,6 +264,7 @@ bool gfm_consumed_by_plain_table(Document *d, TSNode node, TSNode *owner_table,
     }
     if (!is(cur, d->ids.indented_code_block) && !is(cur, d->ids.paragraph))
       return false;
+    next = cur;
     cur = ts_node_prev_named_sibling(cur);
   }
   return false;

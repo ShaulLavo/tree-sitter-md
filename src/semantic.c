@@ -747,9 +747,9 @@ static void code_source_value(Semantic *s, Leaf *leaf, cmark_node *node, uint32_
   code_source_map(s, &witness.value, value.ptr, value.size, source_a, source_b);
   cmark_strbuf_free(&value); footnotes_source_free(&witness.value); footnotes_source_free(&source);
 }
-static void block_value(Document *d, TSNode n, uint32_t a, uint32_t b, cmark_strbuf *out,
-                        bool preserve_whitespace) {
-  bool first = true;
+static void block_value_lines(Document *d, TSNode n, uint32_t a, uint32_t b, cmark_strbuf *out,
+                              bool preserve_whitespace, bool strip_first) {
+  bool first = !strip_first;
   while (a < b) {
     uint32_t stop = a;
     while (stop < b && d->text[stop] != '\r' && d->text[stop] != '\n') stop++;
@@ -760,6 +760,10 @@ static void block_value(Document *d, TSNode n, uint32_t a, uint32_t b, cmark_str
     if (stop < b) { cmark_strbuf_putc(out, '\n'); if (d->text[stop] == '\r' && stop + 1 < b && d->text[stop + 1] == '\n') stop++; stop++; }
     a = stop;
   }
+}
+static void block_value(Document *d, TSNode n, uint32_t a, uint32_t b, cmark_strbuf *out,
+                        bool preserve_whitespace) {
+  block_value_lines(d, n, a, b, out, preserve_whitespace, false);
 }
 static void normalize_indent(cmark_strbuf *source, uint32_t width, bool skip_first) {
   cmark_strbuf value = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
@@ -1001,7 +1005,14 @@ static void code(Semantic *s, TSNode n, bool fenced, uint32_t resume_from) {
     fence = code_fence(d, n);
   }
   cmark_strbuf value = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
-  block_value(d, n, a, b, &value, fenced);
+  if (!fenced && resume_from) {
+    uint32_t line_start = resume_from;
+    while (line_start > start(n) && d->text[line_start - 1] != '\n' && d->text[line_start - 1] != '\r')
+      line_start--;
+    block_value_lines(d, n, line_start, b, &value, false, true);
+  } else {
+    block_value(d, n, a, b, &value, fenced);
+  }
   uint32_t first_padding = 0;
   if (!fenced && !resume_from) {
     TSNode parent = ts_node_parent(n);
@@ -1178,11 +1189,21 @@ static Spread collect_spread(Semantic *s, TSNode node, uint32_t depth) {
   for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
     TSNode child = ts_node_named_child(node, i);
     if (!block_kind(d, child) && !is(child, d->ids.list_item)) continue;
+    uint32_t child_start = start(child), code_resume = 0;
+    if (item && gfm_consumed_by_plain_table(d, child, NULL, &code_resume)) {
+      if (!code_resume) continue;
+      child_start = code_resume;
+    }
     Spread value = collect_spread(s, child, depth);
+    if (item && !d->gfm && is(child, d->ids.pipe_table)) {
+      PlainTableSpan span = gfm_plain_table_span(d, child);
+      value.end = span.code_resume ? gfm_authored_end(d, start(child), span.end)
+                                   : content_end(d, span.end_node);
+    }
     tail = value.end; child_found = true;
     if (quote || (list && !is(child, d->ids.list_item))) continue;
     if (item && !block_kind(d, child)) continue;
-    if (found && gfm_blank_between(d, previous, start(child))) result.spread = true;
+    if (found && gfm_blank_between(d, previous, child_start)) result.spread = true;
     if (list && value.spread) result.spread = true;
     previous = value.end; found = true;
   }
