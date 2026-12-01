@@ -506,20 +506,23 @@ static void source_body(FootnoteSource *out, FootnoteSource *parent, const Footn
     first = false; at = next;
   }
 }
+static void footnotes_copy_root_slice(Document *document, uint32_t start, uint32_t end,
+                                      FootnoteSource *source) {
+  uint32_t count = end - start;
+  source_run(source, count, start, count, false);
+  reserve((void **)&source->text, &source->cap, source->len + count, sizeof(uint16_t));
+  if (!count) return;
+  text_copy_raw(&document->seq, start, end, source->text + source->len);
+  for (uint32_t i = 0; i < count; i++) {
+    if (!source->text[source->len + i]) source->text[source->len + i] = 0xfffd;
+  }
+  source->len += count;
+}
 bool footnotes_source_range(const Footnotes *notes, uint32_t start, uint32_t end,
                             FootnoteSource *source) {
   if (!notes || start > end || end > notes->document->len) return false;
   if (!notes->parent) {
-    uint32_t count = end - start;
-    source_run(source, count, start, count, false);
-    reserve((void **)&source->text, &source->cap, source->len + count, sizeof(uint16_t));
-    if (count) {
-      text_copy_raw(&notes->document->seq, start, end, source->text + source->len);
-      for (uint32_t i = 0; i < count; i++) {
-        if (!source->text[source->len + i]) source->text[source->len + i] = 0xfffd;
-      }
-      source->len += count;
-    }
+    footnotes_copy_root_slice(notes->document, start, end, source);
     return true;
   }
   if (notes->owner_index >= notes->parent->count) return false;

@@ -103,7 +103,7 @@ test('differential incremental edits and editBatch match fresh parse across CRLF
   }
 })
 
-test('operation counters prove 0 ref rebuilds, 0 frontmatter rescans, and sub-linear moves on 500 KB byte-0 edits', () => {
+test('operation counters record 0 ref rebuilds, 0 frontmatter rescans, 0 line shifts, and bounded payload moves on 500 KB byte-0 edits', () => {
   const parts: string[] = ['---\ntitle: unclosed\n', '# Top\n\nBody paragraph with [ref0].\n\n']
   const block = '## Section\n\nLorem ipsum dolor sit amet, **bold** and *em*.\n\n'
   let len = parts[0].length + parts[1].length
@@ -262,5 +262,83 @@ test('UTF-16 surrogate pair straddling a TextSeq chunk boundary preserves exact 
     edited.dispose()
     withNul.dispose()
     withNulEdited.dispose()
+  }
+})
+
+test('editBatch reads caller fields once and guards against mutating or reentrant getters', () => {
+  const doc = new MarkdownDocument({ gfm: true })
+  try {
+    doc.setText('hello world')
+    const revBefore = doc.semantics().revision
+
+    // Empty batch is a no-op and does not advance revision.
+    doc.editBatch([])
+    assert.equal(doc.semantics().revision, revBefore)
+
+    // Accessor that returns a valid value on the first read and an out-of-bounds value on any later read.
+    let startReads = 0
+    let oldEndReads = 0
+    let insertedReads = 0
+    const mutatingEntry = {
+      get start() {
+        return ++startReads === 1 ? 0 : 999999
+      },
+      get oldEnd() {
+        return ++oldEndReads === 1 ? 5 : 999999
+      },
+      get inserted() {
+        return ++insertedReads === 1 ? 'hi' : 'X'.repeat(10000)
+      },
+    }
+    doc.editBatch([mutatingEntry])
+    assert.equal(startReads, 1)
+    assert.equal(oldEndReads, 1)
+    assert.equal(insertedReads, 1)
+    assert.equal(doc.sourceSlice(0, 8), 'hi world')
+    assert.equal(doc.semantics().revision, revBefore + 1)
+
+    // Reentrant getter that shrinks the document before validation must be validated against the new length.
+    const reentrantShrink = {
+      get start() {
+        doc.setText('a')
+        return 0
+      },
+      oldEnd: 5,
+      inserted: 'b',
+    }
+    assert.throws(() => doc.editBatch([reentrantShrink]), /TypeError|valid/)
+    assert.equal(doc.sourceSlice(0, 1), 'a')
+
+    // Reentrant getter that disposes the document must throw disposed before touching Wasm.
+    const reentrantDispose = {
+      get start() {
+        doc.dispose()
+        return 0
+      },
+      oldEnd: 1,
+      inserted: 'z',
+    }
+    assert.throws(() => doc.editBatch([reentrantDispose]), /disposed/)
+  } finally {
+    doc.dispose()
+  }
+})
+
+test('rescanning duplicate reference labels in one source before a rebuild preserves order without corrupting refs', () => {
+  const doc = new MarkdownDocument({ gfm: true })
+  try {
+    let text = '- [ ] [a]: /1\n  [a]: /2\n  body\n\n[b]: /b1\n\n[a] [b]\n'
+    doc.setText(text)
+    // Edit inside the paragraph source containing duplicate [a] labels, keeping [a] -> /1.
+    const bodyIdx = text.indexOf('body')
+    doc.edit(bodyIdx, bodyIdx + 'body'.length, 'bodX')
+    text = `${text.slice(0, bodyIdx)}bodX${text.slice(bodyIdx + 'body'.length)}`
+    // Now edit the later source [b] to trigger rebuild_defs -> copy_refs over the rescanned source.
+    const bIdx = text.indexOf('/b1')
+    doc.edit(bIdx, bIdx + '/b1'.length, '/b2')
+    text = `${text.slice(0, bIdx)}/b2${text.slice(bIdx + '/b1'.length)}`
+    assertMatchesFresh(doc, text, { gfm: true })
+  } finally {
+    doc.dispose()
   }
 })

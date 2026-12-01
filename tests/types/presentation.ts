@@ -1,5 +1,6 @@
-import { MarkdownDocument } from '../../js/index.js'
+import { init, initMath, MarkdownDocument } from '../../js/index.js'
 import type {
+  DocumentStats, TextSplice,
   PresentationBlock, PresentationInline, PresentationInput, PresentationRoot,
   PresentationSnapshot, SemanticInline, SemanticRoot,
 } from '../../js/index.js'
@@ -108,3 +109,14 @@ function literalValue(node: PresentationInline): string {
 }
 // @ts-expect-error Markdown and angle links do not claim GFM source metadata.
 angleLink.sourceUrl
+
+const initPromise: Promise<void> = init({ math: true })
+const mathInitPromise: Promise<void> = initMath()
+const batch: readonly TextSplice[] = [{ start: 0, oldEnd: 0, inserted: 'x' }]
+document.editBatch(batch)
+const slice: string = document.sourceSlice(0, 1)
+const stats: DocumentStats = document.stats()
+const unitsMoved: number = stats.unitsMoved
+const openWithSource = document.presentation({ input: 'open', source: slice })
+const endedWithSource = document.presentation({ input: 'ended', source: slice })
+void [initPromise, mathInitPromise, unitsMoved, openWithSource, endedWithSource]

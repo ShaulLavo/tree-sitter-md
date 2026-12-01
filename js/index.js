@@ -184,39 +184,52 @@ export class MarkdownDocument {
   }
   /** Apply a batch of non-overlapping pre-edit splices in one native parse transaction. */
   editBatch(edits) {
-    const handle = this.#active()
+    this.#active()
     if (!Array.isArray(edits)) throw new TypeError('tree-sitter-md: editBatch expects an array of edits')
-    if (edits.length === 0) return
-    const sorted = edits.toSorted((a, b) => a.start - b.start || a.oldEnd - b.oldEnd)
-    let totalInserted = 0
-    let delta = 0
-    let prevEnd = 0
-    for (const item of sorted) {
+    const count = edits.length
+    if (count === 0) return
+    // Read each caller-owned entry once so accessors cannot mutate values between validation and Wasm writes.
+    const owned = new Array(count)
+    for (let i = 0; i < count; i++) {
+      const item = edits[i]
       if (!item || typeof item !== 'object') {
         throw new TypeError('tree-sitter-md: editBatch requires { start, oldEnd, inserted } entries')
       }
-      validateEditRange(item.start, item.oldEnd, item.inserted, this.#length)
-      if (item.start < prevEnd) {
+      owned[i] = { start: item.start, oldEnd: item.oldEnd, inserted: item.inserted }
+    }
+    const handle = this.#active()
+    const length = this.#length
+    for (let i = 0; i < count; i++) {
+      const { start, oldEnd, inserted } = owned[i]
+      validateEditRange(start, oldEnd, inserted, length)
+    }
+    owned.sort((a, b) => a.start - b.start || a.oldEnd - b.oldEnd)
+    let totalInserted = 0
+    let delta = 0
+    let prevEnd = 0
+    for (let i = 0; i < count; i++) {
+      const { start, oldEnd, inserted } = owned[i]
+      if (start < prevEnd) {
         throw new TypeError('tree-sitter-md: editBatch ranges must not overlap')
       }
-      prevEnd = item.oldEnd
-      totalInserted += item.inserted.length
-      delta += item.inserted.length - (item.oldEnd - item.start)
+      prevEnd = oldEnd
+      totalInserted += inserted.length
+      delta += inserted.length - (oldEnd - start)
     }
     const inputPtr = wasm.tsmd_input(handle, totalInserted) >>> 0
-    const metaPtr = wasm.tsmd_batch_meta(handle, sorted.length) >>> 0
+    const metaPtr = wasm.tsmd_batch_meta(handle, count) >>> 0
     const buffer = heap().buffer
     const inputView = new Uint16Array(buffer, inputPtr, totalInserted)
-    const metaView = new Uint32Array(buffer, metaPtr, sorted.length * 3)
+    const metaView = new Uint32Array(buffer, metaPtr, count * 3)
     let offset = 0
-    for (let i = 0; i < sorted.length; i++) {
-      const { start, oldEnd, inserted } = sorted[i]
+    for (let i = 0; i < count; i++) {
+      const { start, oldEnd, inserted } = owned[i]
       metaView[i * 3] = start
       metaView[i * 3 + 1] = oldEnd
       metaView[i * 3 + 2] = inserted.length
       for (let j = 0; j < inserted.length; j++) inputView[offset++] = inserted.charCodeAt(j)
     }
-    wasm.tsmd_edit_batch(handle, sorted.length)
+    wasm.tsmd_edit_batch(handle, count)
     this.#length += delta
     this.#revision++
   }

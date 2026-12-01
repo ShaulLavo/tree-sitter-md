@@ -31,6 +31,18 @@ static void ref_spnl(const cmark_chunk *input, bufsize_t *pos) {
     ref_skip_spaces(input, pos);
 }
 
+static int ref_label_step(const cmark_chunk *input, bufsize_t *pos, unsigned char c) {
+  if (c == '\\') {
+    int consumed = cmark_ispunct(ref_peek(input, *pos + 1)) ? 2 : 1;
+    *pos += consumed;
+    return consumed;
+  }
+  int32_t scalar;
+  int width = cmark_utf8proc_iterate(input->data + *pos, input->len - *pos, &scalar);
+  *pos += width > 0 ? width : 1;
+  return 1;
+}
+
 static int ref_link_label(const cmark_chunk *input, bufsize_t *pos, cmark_chunk *raw_label) {
   bufsize_t startpos = *pos;
   int length = 0;
@@ -41,19 +53,7 @@ static int ref_link_label(const cmark_chunk *input, bufsize_t *pos, cmark_chunk 
   (*pos)++;
 
   while ((c = ref_peek(input, *pos)) && c != '[' && c != ']') {
-    if (c == '\\') {
-      (*pos)++;
-      length++;
-      if (cmark_ispunct(ref_peek(input, *pos))) {
-        (*pos)++;
-        length++;
-      }
-    } else {
-      int32_t scalar;
-      int width = cmark_utf8proc_iterate(input->data + *pos, input->len - *pos, &scalar);
-      *pos += width > 0 ? width : 1;
-      length++;
-    }
+    length += ref_label_step(input, pos, c);
     if (length > MAX_LINK_LABEL_LENGTH) {
       *pos = startpos;
       return 0;

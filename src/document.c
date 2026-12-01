@@ -180,10 +180,20 @@ static bool same_ref(cmark_reference *a, cmark_reference *b) {
   const char *at = a->title ? (char *)a->title : "", *bt = b->title ? (char *)b->title : "";
   return !strcmp(au, bu) && !strcmp(at, bt);
 }
-static bool refs_changed(cmark_reference_map *a, cmark_reference_map *b) {
+static cmark_reference *first_ref_for_label(const cmark_reference_map *map,
+                                            const unsigned char *label) {
+  cmark_reference *best = NULL;
+  for (cmark_reference *r = map->refs; r; r = r->next) {
+    if (strcmp((char *)r->label, (char *)label) != 0)
+      continue;
+    if (!best || r->age < best->age)
+      best = r;
+  }
+  return best;
+}
+static bool refs_changed(const cmark_reference_map *a, const cmark_reference_map *b) {
   for (cmark_reference *r = a->refs; r; r = r->next) {
-    cmark_chunk label = {r->label, strlen((char *)r->label)};
-    if (!same_ref(cmark_reference_lookup(a, &label), cmark_reference_lookup(b, &label)))
+    if (!same_ref(first_ref_for_label(a, r->label), first_ref_for_label(b, r->label)))
       return true;
   }
   return false;
@@ -260,8 +270,13 @@ static uint32_t remove_sources(Document *d, uint32_t from, uint32_t to) {
 }
 static void copy_refs(cmark_reference_map *to, cmark_reference_map *from) {
   // Prepend in reverse so duplicate labels retain their original order.
-  cmark_reference **refs = malloc(from->size * sizeof(*refs));
-  if (!refs && from->size)
+  uint32_t count = 0;
+  for (cmark_reference *r = from->refs; r; r = r->next)
+    count++;
+  if (!count)
+    return;
+  cmark_reference **refs = malloc(count * sizeof(*refs));
+  if (!refs)
     abort();
   uint32_t n = 0;
   for (cmark_reference *r = from->refs; r; r = r->next)
@@ -784,11 +799,15 @@ void tsmd_free(Document *d) {
   free(d);
 }
 uint16_t *tsmd_input(Document *d, uint32_t n) {
+  if (n == UINT32_MAX)
+    abort();
   reserve((void **)&d->input, &d->input_cap, n + 1, sizeof(uint16_t));
   d->input_len = n;
   return d->input;
 }
 uint32_t *tsmd_batch_meta(Document *d, uint32_t count) {
+  if (count > UINT32_MAX / 3)
+    abort();
   reserve((void **)&d->batch_meta, &d->batch_cap, count * 3, sizeof(uint32_t));
   return d->batch_meta;
 }
@@ -829,9 +848,34 @@ static void shift_sources(Document *d, uint32_t after, int64_t delta) {
   }
 }
 
+static bool validate_batch(const Document *d, uint32_t count) {
+  if (count > d->batch_cap / 3)
+    return false;
+  uint32_t prev_end = 0;
+  uint32_t total_ins = 0;
+  uint64_t final_len = d->len;
+  for (uint32_t k = 0; k < count; k++) {
+    uint32_t a = d->batch_meta[k * 3];
+    uint32_t b = d->batch_meta[k * 3 + 1];
+    uint32_t ins_len = d->batch_meta[k * 3 + 2];
+    if (a < prev_end || a > b || b > d->len)
+      return false;
+    if (ins_len > d->input_len - total_ins)
+      return false;
+    total_ins += ins_len;
+    final_len = final_len - (uint64_t)(b - a) + (uint64_t)ins_len;
+    if (final_len > UINT32_MAX / 2)
+      return false;
+    prev_end = b;
+  }
+  return true;
+}
+
 void tsmd_edit_batch(Document *d, uint32_t count) {
   if (!count)
     return;
+  if (!validate_batch(d, count))
+    abort();
   d->source_flat_valid = false;
   ScanSpan stack_spans[32];
   EditRowSpan stack_rows[32];
@@ -876,6 +920,7 @@ void tsmd_edit_batch(Document *d, uint32_t count) {
     shift += delta;
     text_off += ins_len;
   }
+  d->input_len = 0;
 
   update_frontmatter_for_edits(d, rows, count);
   d->tree = parse(d, old);

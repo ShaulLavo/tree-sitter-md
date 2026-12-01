@@ -60,26 +60,31 @@ static void push_character(Leaf *l, uint32_t c, uint32_t a, uint32_t b) {
     word(&l->ends, b);
   }
 }
+static uint32_t decode_leaf_scalar(Document *d, uint32_t a, uint32_t b, uint32_t *units) {
+  uint32_t c = text_at(d, a);
+  *units = 1;
+  if (c >= 0xd800 && c < 0xdc00 && a + 1 < b) {
+    uint16_t lo = text_at(d, a + 1);
+    if (lo >= 0xdc00 && lo < 0xe000) {
+      *units = 2;
+      return 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00);
+    }
+  }
+  if (!c || (c >= 0xd800 && c < 0xe000))
+    return 0xfffd;
+  return c;
+}
 // Converts through the end of the current line and returns where it stopped.
 static uint32_t push_line_scalar(Document *d, uint32_t a, uint32_t b, bool *line_start) {
   while (a < b) {
-    uint32_t c = text_at(d, a), n = 1;
-    if (*line_start && (c == ' ' || c == '\t')) {
+    uint32_t first = text_at(d, a);
+    if (*line_start && (first == ' ' || first == '\t')) {
       a++;
       continue;
     }
     *line_start = false;
-    if (c >= 0xd800 && c < 0xdc00 && a + 1 < b) {
-      uint16_t lo = text_at(d, a + 1);
-      if (lo >= 0xdc00 && lo < 0xe000) {
-        c = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00);
-        n = 2;
-      }
-    }
-    if (c >= 0xd800 && c < 0xe000)
-      c = 0xfffd;
-    if (!c)
-      c = 0xfffd;
+    uint32_t n = 1;
+    uint32_t c = decode_leaf_scalar(d, a, b, &n);
     push_character(&d->leaf, c, a, a + n);
     a += n;
     if (c == '\n') {

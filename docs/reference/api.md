@@ -57,14 +57,14 @@ The constructor throws `Error: tree-sitter-md: call init() first` before `init` 
 | --- | --- |
 | `setText(text)` | Replaces the whole text and parses it. Throws `TypeError` if `text` is not a string. |
 | `edit(start, oldEnd, inserted)` | Replaces `[start, oldEnd)` with `inserted`, then reparses incrementally. Throws `TypeError` unless both offsets are safe integers with `0 <= start <= oldEnd <= length` and `inserted` is a string. The first `edit` on a new empty document needs no `setText`. |
-| `editBatch(edits)` | Applies an array of non-overlapping `{ start, oldEnd, inserted }` pre-edit UTF-16 splices in one native parse transaction and advances `revision` by one. |
+| `editBatch(edits)` | Applies an array of non-overlapping `{ start, oldEnd, inserted }` pre-edit UTF-16 splices in one native parse transaction and advances `revision` by one. Passing an empty array `[]` is a no-op and does not advance `revision`. |
 | `sourceSlice(from, to)` | Returns the raw UTF-16 substring `[from, to)` without materializing the full document buffer. |
 | `reparse()` | Reparses unchanged text. Call it once in idle time after `setText` so the first `edit` stays cheap. |
 | `lineCount` | Number of rows. |
 | `rowStart(row)` | Offset of the first code unit of `row`. |
 | `stats()` | Returns cumulative native incremental-maintenance counters (`unitsMoved`, `linesShifted`, `refRebuilds`, `fmScans`, `defsVisited`). |
 
-`setText`, `edit`, and `editBatch` each advance the document `revision` by one. Received text keeps NUL, BOM, CRLF and lone surrogate units. They are separate from the normalization the parser applies internally.
+`setText`, `edit`, and non-empty `editBatch` calls each advance the document `revision` by one (`editBatch([])` leaves `revision` unchanged). Received text keeps NUL, BOM, CRLF and lone surrogate units. They are separate from the normalization the parser applies internally.
 
 ### Records for editors
 
@@ -85,7 +85,7 @@ Inline constructs resolve lazily, only for the leaf blocks that intersect the re
 | Member | Returns |
 | --- | --- |
 | `semantics()` | A `SemanticSnapshot`: the exact tree of the complete document. |
-| `presentation({ input, source? })` | A `PresentationSnapshot`. `input` is `'open'` (more text may follow) or `'ended'`. Passing an optional `source` string of matching length lets hosts skip reading back the native UTF-16 source buffer. Any other value throws `TypeError`. |
+| `presentation({ input, source? })` | A `PresentationSnapshot`. `input` is `'open'` (more text may follow) or `'ended'`. Passing an optional `source` string lets hosts skip reading back the native UTF-16 source buffer; callers must pass the exact current document text because the binding checks only its type and length. Any other value throws `TypeError`. |
 
 Both materialize the whole document, so they cost more than a viewport read. A snapshot is owned. It stays valid after later edits, memory growth and `dispose()`. The types and field meanings are in [Snapshots](snapshots.md).
 
