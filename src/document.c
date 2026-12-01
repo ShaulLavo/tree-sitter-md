@@ -358,21 +358,24 @@ static void emit_fence_marks(Document *d, TSNode n) {
       record(&d->out, start(c), end(c), FENCE_MARK, 0);
   }
 }
-static void emit_continuation_marks(Document *d, TSNode n) {
+static void emit_continuation_marks(Document *d, TSNode n, uint32_t limit) {
+  if (start(n) >= limit)
+    return;
   if (is(n, d->ids.block_continuation)) {
-    for (uint32_t at = start(n); at < end(n); at++)
+    uint32_t stop = end(n) < limit ? end(n) : limit;
+    for (uint32_t at = start(n); at < stop; at++)
       if (d->text[at] == '>')
         record(&d->out, at, at + 1, QUOTE_MARK, 0);
     return;
   }
   for (uint32_t j = 0; j < ts_node_named_child_count(n); j++)
-    emit_continuation_marks(d, ts_node_named_child(n, j));
+    emit_continuation_marks(d, ts_node_named_child(n, j), limit);
 }
 static void emit_nested_quote_marks(Document *d, TSNode n) {
   for (TSNode parent = ts_node_parent(n); !ts_node_is_null(parent); parent = ts_node_parent(parent)) {
     if (!is(parent, d->ids.block_quote))
       continue;
-    emit_continuation_marks(d, n);
+    emit_continuation_marks(d, n, end(n));
     return;
   }
 }
@@ -395,19 +398,6 @@ static uint32_t item_end(Document *d, TSNode n) {
     e--;
   return e;
 }
-static void emit_continuation_marks_limit(Document *d, TSNode n, uint32_t limit) {
-  if (start(n) >= limit)
-    return;
-  if (is(n, d->ids.block_continuation)) {
-    uint32_t stop = end(n) < limit ? end(n) : limit;
-    for (uint32_t at = start(n); at < stop; at++)
-      if (d->text[at] == '>')
-        record(&d->out, at, at + 1, QUOTE_MARK, 0);
-    return;
-  }
-  for (uint32_t j = 0; j < ts_node_named_child_count(n); j++)
-    emit_continuation_marks_limit(d, ts_node_named_child(n, j), limit);
-}
 static void emit_plain_table_quote_marks(Document *d, TSNode table) {
   bool in_quote = false;
   for (TSNode p = ts_node_parent(table); !ts_node_is_null(p); p = ts_node_parent(p)) {
@@ -421,7 +411,7 @@ static void emit_plain_table_quote_marks(Document *d, TSNode table) {
   uint32_t limit = gfm_plain_table_span(d, table).end;
   TSNode cur = table;
   while (!ts_node_is_null(cur) && start(cur) < limit) {
-    emit_continuation_marks_limit(d, cur, limit);
+    emit_continuation_marks(d, cur, limit);
     if (end(cur) >= limit)
       break;
     cur = ts_node_next_named_sibling(cur);
@@ -486,6 +476,8 @@ static bool emit(Document *d, TSNode n, uint32_t from, uint32_t to) {
     return false;
   }
   if (id == i->html_block) {
+    if (gfm_consumed_by_plain_table(d, n, NULL, NULL))
+      return false;
     record(&d->out, s, e, HBLOCK, 0);
     return false;
   }
@@ -502,7 +494,7 @@ static bool emit(Document *d, TSNode n, uint32_t from, uint32_t to) {
     return true;
   }
   if (id == i->block_continuation) {
-    emit_continuation_marks(d, n);
+    emit_continuation_marks(d, n, e);
     return false;
   }
   if (id == i->block_quote_marker) {
@@ -510,11 +502,25 @@ static bool emit(Document *d, TSNode n, uint32_t from, uint32_t to) {
     return false;
   }
   if (id == i->list) {
+    uint32_t resume_item = 0;
+    if (gfm_consumed_by_plain_table(d, n, NULL, &resume_item)) {
+      if (!resume_item)
+        return false;
+      TSNode first = ts_node_named_child(n, resume_item);
+      if (start(first) < to && e > from) {
+        TSNode marker = ts_node_named_child(first, 0);
+        record(&d->out, start(first), e, LIST,
+               is(marker, i->marker_dot) || is(marker, i->marker_paren));
+      }
+      return true;
+    }
     TSNode marker = ts_node_named_child(ts_node_named_child(n, 0), 0);
     record(&d->out, s, e, LIST, is(marker, i->marker_dot) || is(marker, i->marker_paren));
     return true;
   }
   if (id == i->list_item) {
+    if (gfm_list_item_consumed(d, n))
+      return false;
     record(&d->out, s, item_end(d, n), LI, 0);
     return true;
   }
@@ -537,6 +543,10 @@ static bool emit(Document *d, TSNode n, uint32_t from, uint32_t to) {
   return true;
 }
 static bool fold(Document *d, TSNode n) {
+  if (is(n, d->ids.html_block) && gfm_consumed_by_plain_table(d, n, NULL, NULL))
+    return false;
+  if (is(n, d->ids.list_item) && gfm_list_item_consumed(d, n))
+    return false;
   const char *kind = ts_node_type(n);
   uint32_t a = start(n), b = is(n, d->ids.list_item) ? item_end(d, n) : end(n);
   trim(d, &a, &b);

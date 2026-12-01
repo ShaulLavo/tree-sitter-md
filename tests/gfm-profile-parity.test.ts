@@ -11,8 +11,8 @@ type RecordItem = {
   readonly extra: number
 }
 
-function readRecords(doc: MarkdownDocument, length: number): RecordItem[] {
-  const data = doc.decorations(0, length)
+function readRecordsRange(doc: MarkdownDocument, from: number, to: number): RecordItem[] {
+  const data = doc.decorations(from, to)
   const out: RecordItem[] = []
   for (let i = 0; i < data.length; i += 4) {
     out.push({
@@ -23,6 +23,10 @@ function readRecords(doc: MarkdownDocument, length: number): RecordItem[] {
     })
   }
   return out
+}
+
+function readRecords(doc: MarkdownDocument, length: number): RecordItem[] {
+  return readRecordsRange(doc, 0, length)
 }
 
 function readFolds(doc: MarkdownDocument, length: number): Array<[number, number]> {
@@ -501,6 +505,114 @@ test('split indented code after disabled GFM pipe table preserves container pref
     }
   } finally {
     doc.dispose()
+  }
+})
+
+test('disabled GFM pipe table reclaims adjacent type 7 HTML and non-interrupting list continuations', () => {
+  const cmDoc = new MarkdownDocument({ gfm: false })
+  const gfmDoc = new MarkdownDocument({ gfm: true })
+  try {
+    // Type 7 HTML without blank line continues paragraph under gfm: false
+    const htmlAdj = 'a | b\n--- | ---\n<span>\n*continued*\n'
+    cmDoc.setText(htmlAdj)
+    gfmDoc.setText(htmlAdj)
+    const cmHtml = readAll(cmDoc, htmlAdj)
+    const gfmHtml = readAll(gfmDoc, htmlAdj)
+    assert.deepEqual(
+      gfmHtml.semantics.root.children.map((c) => c.type),
+      ['table', 'html'],
+    )
+    assert.deepEqual(
+      cmHtml.semantics.root.children.map((c) => c.type),
+      ['paragraph'],
+    )
+    assert.equal(cmHtml.records.filter((r) => r.kind === Kind.HtmlBlock).length, 0)
+    assert.deepEqual(
+      cmHtml.records.filter((r) => r.kind === Kind.Emphasis).map((r) => htmlAdj.slice(r.start, r.end)),
+      ['*continued*'],
+    )
+    assert.equal(cmHtml.folds.length, 1) // root section only, no HTML fold
+    // Narrow query inside the reclaimed type 7 HTML emits the owning paragraph
+    const htmlOff = htmlAdj.indexOf('continued')
+    const narrowHtml = readRecordsRange(cmDoc, htmlOff, htmlOff + 1)
+    assert.equal(narrowHtml.filter((r) => r.kind === Kind.HtmlBlock).length, 0)
+    assert.equal(narrowHtml.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    assert.equal(narrowHtml.filter((r) => r.kind === Kind.Emphasis).length, 1)
+
+    // Type 7 HTML separated by a blank line stays an HTML block
+    const htmlBlank = 'a | b\n--- | ---\n\n<span>\n*not continued*\n'
+    cmDoc.setText(htmlBlank)
+    const cmBlank = readAll(cmDoc, htmlBlank)
+    assert.deepEqual(
+      cmBlank.semantics.root.children.map((c) => c.type),
+      ['paragraph', 'html'],
+    )
+    assert.equal(cmBlank.records.filter((r) => r.kind === Kind.HtmlBlock).length, 1)
+
+    // Type 6 HTML (<div>) still interrupts a paragraph under CommonMark
+    const htmlType6 = 'a | b\n--- | ---\n<div>\n*block*\n'
+    cmDoc.setText(htmlType6)
+    const cmType6 = readAll(cmDoc, htmlType6)
+    assert.deepEqual(
+      cmType6.semantics.root.children.map((c) => c.type),
+      ['paragraph', 'html'],
+    )
+    assert.equal(cmType6.records.filter((r) => r.kind === Kind.HtmlBlock).length, 1)
+
+    // Non-1 ordered list adjacent to disabled pipe table continues the paragraph
+    const listAdj = 'a | b\n--- | ---\n2. *continued*\n'
+    cmDoc.setText(listAdj)
+    const cmList = readAll(cmDoc, listAdj)
+    assert.deepEqual(
+      cmList.semantics.root.children.map((c) => c.type),
+      ['paragraph'],
+    )
+    assert.equal(cmList.records.filter((r) => r.kind === Kind.List).length, 0)
+    assert.equal(cmList.records.filter((r) => r.kind === Kind.ListItem).length, 0)
+    assert.deepEqual(
+      cmList.records.filter((r) => r.kind === Kind.Emphasis).map((r) => listAdj.slice(r.start, r.end)),
+      ['*continued*'],
+    )
+
+    // Non-1 ordered item followed by blank line and another item splits cleanly
+    const listSplit = 'a | b\n--- | ---\n2. *continued*\n\n3. separate\n'
+    cmDoc.setText(listSplit)
+    const cmListSplit = readAll(cmDoc, listSplit)
+    assert.deepEqual(
+      cmListSplit.semantics.root.children.map((c) => c.type),
+      ['paragraph', 'list'],
+    )
+    const resumedList = cmListSplit.semantics.root.children[1]
+    assert.equal(resumedList.type, 'list')
+    assert.equal(resumedList.ordered, true)
+    assert.equal(resumedList.start, 3)
+    assert.equal(resumedList.spread, false)
+    assert.equal(resumedList.items.length, 1)
+    assert.equal(cmListSplit.records.filter((r) => r.kind === Kind.List).length, 1)
+    assert.equal(cmListSplit.records.filter((r) => r.kind === Kind.ListItem).length, 1)
+    const threeOff = listSplit.indexOf('3.')
+    assert.equal(cmListSplit.records.find((r) => r.kind === Kind.List)?.start, threeOff)
+
+    // Non-1 ordered item followed immediately by `1.` splits into paragraph + ordered list
+    const listOne = 'a | b\n--- | ---\n2. *continued*\n1. real\n'
+    cmDoc.setText(listOne)
+    const cmListOne = readAll(cmDoc, listOne)
+    assert.deepEqual(
+      cmListOne.semantics.root.children.map((c) => c.type),
+      ['paragraph', 'list'],
+    )
+    assert.equal(cmListOne.semantics.root.children[1].start, 1)
+    assert.equal(cmListOne.semantics.root.children[1].items.length, 1)
+
+    // Quoted large indented continuation completes cleanly in linear time
+    const quotedMany = '> a | b\n> --- | ---\n' + '>     continued\n'.repeat(1000)
+    cmDoc.setText(quotedMany)
+    const narrowQuoted = readRecordsRange(cmDoc, quotedMany.length - 12, quotedMany.length - 2)
+    assert.equal(narrowQuoted.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    assert.equal(narrowQuoted.filter((r) => r.kind === Kind.CodeBlock).length, 0)
+  } finally {
+    cmDoc.dispose()
+    gfmDoc.dispose()
   }
 })
 

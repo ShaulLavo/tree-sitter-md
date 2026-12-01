@@ -6,6 +6,7 @@ typedef struct {
   TSNode end_node;
   uint32_t end;
   uint32_t code_resume;
+  uint32_t list_resume_item;
 } PlainTableSpan;
 
 uint32_t gfm_authored_end(Document *d, uint32_t a, uint32_t limit);
@@ -17,5 +18,6 @@ TSNode gfm_task_content_paragraph(Document *d, TSNode item, TSNode task);
 bool gfm_task_has_content(Document *d, TSNode item, TSNode task);
 PlainTableSpan gfm_plain_table_span(Document *d, TSNode table);
 bool gfm_consumed_by_plain_table(Document *d, TSNode node, TSNode *owner_table,
-                                 uint32_t *code_resume);
+                                 uint32_t *resume_out);
+bool gfm_list_item_consumed(Document *d, TSNode item);
 #endif
