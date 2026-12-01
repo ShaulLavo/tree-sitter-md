@@ -314,6 +314,7 @@ test('linkTargets preserves email vs www classification, explicit schemes, leadi
     'Escaped www: www.a\\+b@example.com',
     'Explicit: mailto:one@example.org xmpp:two@example.org/resource mailto:www.alice@example.com',
     'User path: (www.example.com/@alice) and www.example.com/@bob and www.alice@localhost',
+    'Slash-blocked email: /x_www.a@b.co_www.example.com and [/x_www.a@b.co_www.example.com]',
     'BOM url: [x](<&#xFEFF;abc>)',
   ].join('\n\n')
 
@@ -335,12 +336,14 @@ test('linkTargets preserves email vs www classification, explicit schemes, leadi
         'http://www.example.com/@alice',
         'http://www.example.com/@bob',
         'http://www.alice@localhost',
+        'http://www.a@b.co_www.example.com',
+        'http://www.a@b.co_www.example.com',
         '\ufeffabc',
       ],
     )
     const semanticLinks = collectSemanticLinks(doc.semantics().root.children)
     assert.deepEqual(
-      semanticLinks.slice(0, 11).map((l) => l.sourceUrl),
+      semanticLinks.slice(0, 13).map((l) => l.sourceUrl),
       [
         'mailto:www.alice@example.com',
         'mailto:www.alice@example.com',
@@ -353,6 +356,8 @@ test('linkTargets preserves email vs www classification, explicit schemes, leadi
         'http://www.example.com/@alice',
         'http://www.example.com/@bob',
         'http://www.alice@localhost',
+        'http://www.a@b.co_www.example.com',
+        'http://www.a@b.co_www.example.com',
       ],
     )
 

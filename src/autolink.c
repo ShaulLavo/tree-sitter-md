@@ -288,20 +288,21 @@ static size_t url_extent(const uint8_t *data, size_t size, size_t begin, size_t 
   }
   return cjk ? cjk_autolink_end(data, begin, finish) : finish;
 }
-static size_t www_email_end(const uint8_t *data, size_t size, size_t start, size_t finish) {
+static size_t www_email_end(const uint8_t *data, size_t size, size_t lower, size_t start,
+                            size_t finish) {
   for (size_t j = start; j < finish; j++) {
     if (data[j] == '@') {
       size_t email_begin = j;
       bool has_scheme = false;
-      size_t email_finish = email_end((uint8_t *)data, size, j, start, &email_begin, &has_scheme);
-      return (email_finish > 0 && email_begin == start) ? email_finish : 0;
+      size_t email_finish = email_end((uint8_t *)data, size, j, lower, &email_begin, &has_scheme);
+      return (email_finish > 0 && email_begin <= start) ? email_finish : 0;
     }
     if (!cmark_isalnum(data[j]) && !strchr(".+-_", data[j]))
       return 0;
   }
   return 0;
 }
-static bool autolink_match(const uint8_t *data, size_t size, size_t at,
+static bool autolink_match(const uint8_t *data, size_t size, size_t lower, size_t at,
                            size_t *begin, size_t *end, bool cjk, bool text_fallback,
                            size_t *skip_until) {
   size_t start = at, finish = 0;
@@ -332,7 +333,7 @@ static bool autolink_match(const uint8_t *data, size_t size, size_t at,
   if (finish <= start)
     return false;
   if (!explicit_scheme) {
-    size_t email_finish = www_email_end(data, size, start, finish);
+    size_t email_finish = www_email_end(data, size, lower, start, finish);
     if (email_finish) {
       if (skip_until && email_finish > *skip_until)
         *skip_until = email_finish;
@@ -354,7 +355,7 @@ static bool autolink_match(const uint8_t *data, size_t size, size_t at,
 bool tsmd_gfm_autolink_match(const uint8_t *data, size_t size, size_t at,
                              size_t *begin, size_t *end, bool cjk, size_t *skip_until) {
   /* The inline tokenizer accepts dotless HTTP hosts; text fallback requires a dot. */
-  return autolink_match(data, size, at, begin, end, cjk, false, skip_until);
+  return autolink_match(data, size, 0, at, begin, end, cjk, false, skip_until);
 }
 static bool truncated_invalid_url(const uint8_t *data, size_t size, size_t source_size,
                                   size_t at, bool cjk) {
@@ -379,7 +380,7 @@ void autolinks(Leaf *l, uint32_t a, uint32_t b, Words *out, bool cjk) {
       finish = email_end(data, size, i, consumed, &begin, &has_scheme);
       implicit_mailto = !has_scheme;
     } else if (data[i] == ':' || i >= www_skip_until) {
-      autolink_match(data, size, i, &begin, &finish, cjk, true, &www_skip_until);
+      autolink_match(data, size, consumed, i, &begin, &finish, cjk, true, &www_skip_until);
     }
     if (!finish)
       continue;
