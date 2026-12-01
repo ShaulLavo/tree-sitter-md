@@ -138,18 +138,23 @@ GfmTaskItem gfm_task_item_in_range(Document *d, TSNode item, uint32_t from, uint
     ts_tree_cursor_delete(&c);
     return (GfmTaskItem){0};
   }
+  bool saw_cont = false;
   while (ts_tree_cursor_goto_next_sibling(&c)) {
     TSNode next = ts_tree_cursor_current_node(&c);
     if (!ts_node_is_named(next))
       continue;
-    if (is(next, d->ids.block_continuation)) {
-      info.cont_start = start(next);
-      info.cont_end = end(next);
-      continue;
+    if (!is(next, d->ids.block_continuation)) {
+      if (!resolve_task_owner(d, &info, next, from))
+        info = (GfmTaskItem){0};
+      break;
     }
-    if (!resolve_task_owner(d, &info, next, from))
-      info = (GfmTaskItem){0};
-    break;
+    if (saw_cont) {
+      info = end(info.task) > from ? (GfmTaskItem){.task = info.task} : (GfmTaskItem){0};
+      break;
+    }
+    saw_cont = true;
+    info.cont_start = start(next);
+    info.cont_end = end(next);
   }
   ts_tree_cursor_delete(&c);
   return info;

@@ -727,6 +727,14 @@ test('CommonMark list item with many blank-separated paragraphs stays fast for u
     assert.equal(markedGap.filter((r) => r.kind === Kind.Paragraph).length, 1)
     const markedTail = readRecordsRange(cmDoc, marked.length - 12, marked.length - 1)
     assert.equal(markedTail.filter((r) => r.kind === Kind.Paragraph).length, 1)
+
+    const quotedBlanks = `> - [x]\n${'> \n'.repeat(1024)}>   later\n`
+    cmDoc.setText(quotedBlanks)
+    const quotedHead = readRecordsRange(cmDoc, 0, 8)
+    assert.equal(quotedHead.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    assert.equal(quotedHead.filter((r) => r.kind === Kind.Task).length, 0)
+    const quotedTail = readRecordsRange(cmDoc, quotedBlanks.length - 8, quotedBlanks.length - 1)
+    assert.equal(quotedTail.filter((r) => r.kind === Kind.Paragraph).length, 1)
   } finally {
     cmDoc.dispose()
   }
