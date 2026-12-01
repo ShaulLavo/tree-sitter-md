@@ -48,6 +48,7 @@ typedef struct Document {
   uint32_t *batch_meta;
   uint32_t batch_cap;
   uint16_t *ts_read_buf;
+  uint16_t ts_pair[2];
   Words out, spare;
   TSParser *parser;
   const TSLanguage *base_language;

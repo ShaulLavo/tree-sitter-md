@@ -215,3 +215,52 @@ test('default init skips math WASM and allows later init({ math: true }) or init
     assert.equal(run.status, 0, `${mode} failed:\n${run.stdout}\n${run.stderr}`)
   }
 })
+
+test('UTF-16 surrogate pair straddling a TextSeq chunk boundary preserves exact block parse', async () => {
+  await init()
+
+  // 999-code-point label (max CommonMark label length) whose final emoji splits across
+  // UTF-16 code units 2047 (high surrogate) and 2048 (low surrogate).
+  const label = 'a'.repeat(998) + '😀'
+  const prefix = 'x'.repeat(1046) + '\n\n'
+  const docText = `${prefix}[${label}]: /url\n---\n`
+  assert.equal(docText.charCodeAt(2047), 0xd83d)
+  assert.equal(docText.charCodeAt(2048), 0xde00)
+
+  const fresh = new MarkdownDocument({ gfm: true })
+  const edited = new MarkdownDocument({ gfm: true })
+  const withNul = new MarkdownDocument({ gfm: true })
+  const withNulEdited = new MarkdownDocument({ gfm: true })
+  try {
+    fresh.setText(docText)
+    edited.setText(`y${docText}`)
+    edited.edit(0, 1, '')
+
+    const freshTypes = fresh.semantics().root.children.map((node) => node.type)
+    const editedTypes = edited.semantics().root.children.map((node) => node.type)
+    assert.deepEqual(freshTypes, ['paragraph', 'definition', 'thematicBreak'])
+    assert.deepEqual(editedTypes, freshTypes)
+    assert.deepEqual(fresh.decorations(0, docText.length), edited.decorations(0, docText.length))
+
+    // Also test with a NUL unit in the same chunk (exercising the ts_read_buf path)
+    const nulDoc = `x\0${'x'.repeat(1044)}\n\n[${label}]: /url\n---\n`
+    assert.equal(nulDoc.charCodeAt(2047), 0xd83d)
+    assert.equal(nulDoc.charCodeAt(2048), 0xde00)
+    withNul.setText(nulDoc)
+    withNulEdited.setText(`y${nulDoc}`)
+    withNulEdited.edit(0, 1, '')
+    assert.deepEqual(
+      withNul.semantics().root.children.map((node) => node.type),
+      ['paragraph', 'definition', 'thematicBreak'],
+    )
+    assert.deepEqual(
+      withNul.semantics().root.children.map((node) => node.type),
+      withNulEdited.semantics().root.children.map((node) => node.type),
+    )
+  } finally {
+    fresh.dispose()
+    edited.dispose()
+    withNul.dispose()
+    withNulEdited.dispose()
+  }
+})

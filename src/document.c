@@ -653,6 +653,9 @@ static void update_frontmatter_for_edits(Document *d, const EditRowSpan *rows, u
     }
   }
 }
+static inline bool is_high_surrogate(uint16_t u) { return u >= 0xd800 && u <= 0xdbff; }
+static inline bool is_low_surrogate(uint16_t u) { return u >= 0xdc00 && u <= 0xdfff; }
+
 static const char *ts_read_chunk(void *payload, uint32_t byte_index, TSPoint position,
                                  uint32_t *bytes_read) {
   (void)position;
@@ -667,6 +670,22 @@ static const char *ts_read_chunk(void *payload, uint32_t byte_index, TSPoint pos
   const TextChunk *c = &d->seq.chunks[idx];
   uint32_t in_chunk = unit_index - chunk_start;
   uint32_t avail = c->len - in_chunk;
+  if (avail > TEXT_CHUNK_MAX)
+    avail = TEXT_CHUNK_MAX;
+  uint16_t next_unit = 0;
+  if (in_chunk + avail < c->len)
+    next_unit = c->units[in_chunk + avail];
+  else if (idx + 1 < d->seq.chunk_count)
+    next_unit = d->seq.chunks[idx + 1].units[0];
+  if (is_high_surrogate(c->units[in_chunk + avail - 1]) && is_low_surrogate(next_unit)) {
+    if (avail == 1) {
+      d->ts_pair[0] = c->units[in_chunk];
+      d->ts_pair[1] = next_unit;
+      *bytes_read = 4;
+      return (const char *)d->ts_pair;
+    }
+    avail--;
+  }
   if (c->nul_count == 0) {
     *bytes_read = avail * 2;
     return (const char *)(c->units + in_chunk);
@@ -676,8 +695,6 @@ static const char *ts_read_chunk(void *payload, uint32_t byte_index, TSPoint pos
     if (!d->ts_read_buf)
       abort();
   }
-  if (avail > TEXT_CHUNK_MAX)
-    avail = TEXT_CHUNK_MAX;
   for (uint32_t i = 0; i < avail; i++) {
     uint16_t u = c->units[in_chunk + i];
     d->ts_read_buf[i] = u ? u : 0xfffd;
