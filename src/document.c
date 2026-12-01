@@ -209,7 +209,7 @@ static void scan_definitions(Document *d, TSTreeCursor *cursor, uint32_t from, u
   }
   if (!has_leaves(d, n) || ts_tree_cursor_goto_first_child_for_byte(cursor, from * 2) < 0)
     return;
-  GfmTaskItem child_task = d->gfm ? (GfmTaskItem){0} : gfm_task_item(d, n);
+  GfmTaskItem child_task = d->gfm ? (GfmTaskItem){0} : gfm_task_item_in_range(d, n, from, to);
   do {
     if (start(ts_tree_cursor_current_node(cursor)) > to)
       break;
@@ -526,7 +526,7 @@ static void visit(Document *d, TSTreeCursor *c, uint32_t from, uint32_t to, int 
     descend = emit(d, n, parent, task);
   if (!descend || ts_tree_cursor_goto_first_child_for_byte(c, from * 2) < 0)
     return;
-  GfmTaskItem child_task = mode == 0 ? gfm_task_item(d, n) : (GfmTaskItem){0};
+  GfmTaskItem child_task = mode == 0 ? gfm_task_item_in_range(d, n, from, to) : (GfmTaskItem){0};
   do {
     TSNode ch = ts_tree_cursor_current_node(c);
     if (stop_before_child(d, child_task, ch, from, to, mode))
@@ -590,7 +590,11 @@ static bool language_supports_table_profile(const TSLanguage *language) {
     return false;
   return language->metadata.major_version > 0 || language->metadata.minor_version >= 2;
 }
+#ifdef __wasm__
 static const TSLanguage *pending_cm_language = NULL;
+#else
+static _Thread_local const TSLanguage *pending_cm_language = NULL;
+#endif
 static void *cm_scanner_create(void) {
   const TSLanguage *orig = pending_cm_language;
   void *payload = orig->external_scanner.create();
@@ -607,10 +611,11 @@ static TSTree *parse(Document *d, TSTree *old) {
   TSRange range = {.start_byte = parse_start * 2, .end_byte = d->len * 2,
                    .start_point = point(d, parse_start), .end_point = point(d, d->len)};
   ts_parser_set_included_ranges(d->parser, &range, 1);
+  const TSLanguage *prev_cm_language = pending_cm_language;
   pending_cm_language = d->base_language;
   TSTree *tree = ts_parser_parse_string_encoding(d->parser, old, (char *)d->text, d->len * 2,
                                                  TSInputEncodingUTF16LE);
-  pending_cm_language = NULL;
+  pending_cm_language = prev_cm_language;
   return tree;
 }
 // `language` is the markdown grammar the host loaded (web-tree-sitter's Language[0]).

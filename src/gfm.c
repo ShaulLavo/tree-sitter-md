@@ -85,15 +85,16 @@ bool gfm_blank_between(Document *d, uint32_t a, uint32_t b) {
   uint32_t lines = 0;
   for (; a < b; a++) {
     if (d->text[a] == '\r') {
-      lines++;
+      if (++lines > 1)
+        return true;
       if (a + 1 < b && d->text[a + 1] == '\n')
         a++;
       continue;
     }
-    if (d->text[a] == '\n')
-      lines++;
+    if (d->text[a] == '\n' && ++lines > 1)
+      return true;
   }
-  return lines > 1;
+  return false;
 }
 
 static bool is_list_marker(Document *d, TSNode n) {
@@ -103,7 +104,17 @@ static bool is_list_marker(Document *d, TSNode n) {
   return false;
 }
 
-GfmTaskItem gfm_task_item(Document *d, TSNode item) {
+static bool resolve_task_owner(Document *d, GfmTaskItem *info, TSNode next, uint32_t from) {
+  if (!is(next, d->ids.paragraph))
+    return end(info->task) > from;
+  if (end(next) <= from)
+    return false;
+  if (!gfm_blank_between(d, end(info->task), start(next)))
+    info->owner = next;
+  return true;
+}
+
+GfmTaskItem gfm_task_item_in_range(Document *d, TSNode item, uint32_t from, uint32_t to) {
   GfmTaskItem info = {0};
   if (!is(item, d->ids.list_item))
     return info;
@@ -123,9 +134,9 @@ GfmTaskItem gfm_task_item(Document *d, TSNode item) {
     if (!is(ch, d->ids.block_continuation) && !is_list_marker(d, ch))
       break;
   } while (ts_tree_cursor_goto_next_sibling(&c));
-  if (ts_node_is_null(info.task)) {
+  if (ts_node_is_null(info.task) || start(info.task) >= to) {
     ts_tree_cursor_delete(&c);
-    return info;
+    return (GfmTaskItem){0};
   }
   while (ts_tree_cursor_goto_next_sibling(&c)) {
     TSNode next = ts_tree_cursor_current_node(&c);
@@ -136,10 +147,14 @@ GfmTaskItem gfm_task_item(Document *d, TSNode item) {
       info.cont_end = end(next);
       continue;
     }
-    if (is(next, d->ids.paragraph) && !gfm_blank_between(d, end(info.task), start(next)))
-      info.owner = next;
+    if (!resolve_task_owner(d, &info, next, from))
+      info = (GfmTaskItem){0};
     break;
   }
   ts_tree_cursor_delete(&c);
   return info;
+}
+
+GfmTaskItem gfm_task_item(Document *d, TSNode item) {
+  return gfm_task_item_in_range(d, item, 0, UINT32_MAX);
 }

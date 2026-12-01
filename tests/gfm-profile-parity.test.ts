@@ -294,7 +294,14 @@ function assertStandaloneTaskItem(gfm: boolean, source: string): void {
 }
 
 test('standalone marker-only task items emit literal paragraph and zero Task records under both profiles', () => {
-  const sources = ['- [x]', '- [ ]', '- [x]\n\n  later', '- [x]\n\n[x]: /u']
+  const sources = [
+    '- [x]',
+    '- [ ]',
+    '- [x]\n\n  later',
+    '- [x]\r\n\r\n  later',
+    '- [x]\r\r  later',
+    '- [x]\n\n[x]: /u',
+  ]
   for (const gfm of [false, true]) {
     for (const source of sources) assertStandaloneTaskItem(gfm, source)
   }
@@ -345,7 +352,12 @@ function assertTaskPrefixQuery(source: string): void {
 }
 
 test('first-row decoration query under gfm: false preserves literal task marker links without duplicating records', () => {
-  for (const source of ['- [x]\n  item\n\n[x]: /u', '- [x] item\n\n[x]: /u']) {
+  for (const source of [
+    '- [x]\n  item\n\n[x]: /u',
+    '- [x]\r\n  item\r\n\r\n[x]: /u',
+    '- [x]\r  item\r\r[x]: /u',
+    '- [x] item\n\n[x]: /u',
+  ]) {
     assertTaskPrefixQuery(source)
   }
 })
