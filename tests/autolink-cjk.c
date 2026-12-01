@@ -30,7 +30,7 @@ static void match_with_fallback(const char *source, const char *expected,
   size_t begin = 999, end = 999;
   size_t at = !strncmp(source, "www.", 4) ? 0 : 5;
   bool found = tsmd_gfm_autolink_match((const uint8_t *)source, strlen(source), at,
-                                       &begin, &end, cjk);
+                                       &begin, &end, cjk, NULL);
   assert(found == (expected != NULL));
   fallback(source, expected_fallback, cjk);
   if (!expected) return;
@@ -48,7 +48,7 @@ static void prefixed_match(void) {
   const char *literal = "https://例子.test";
   size_t at = strstr(source, "://") - source;
   size_t begin = 0, end = 0;
-  assert(tsmd_gfm_autolink_match((const uint8_t *)source, strlen(source), at, &begin, &end, true));
+  assert(tsmd_gfm_autolink_match((const uint8_t *)source, strlen(source), at, &begin, &end, true, NULL));
   assert(begin == strlen("前😀 "));
   assert(end == begin + strlen(literal));
   assert(!memcmp(source + begin, literal, end - begin));

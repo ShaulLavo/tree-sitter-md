@@ -87,6 +87,7 @@ typedef struct {
   bufsize_t math_count;
   bufsize_t math_capacity;
   bool math_scanned;
+  bufsize_t gfm_www_skip_until;
 } subject;
 
 static inline bool S_is_line_end_char(char c) {
@@ -225,6 +226,7 @@ static void subject_from_buf(cmark_mem *mem, int line_number, int block_offset, 
   e->flags = 0;
   e->line = line_number;
   e->pos = 0;
+  e->gfm_www_skip_until = 0;
   e->block_offset = block_offset;
   e->column_offset = 0;
   e->refmap = refmap;
@@ -1705,11 +1707,17 @@ static cmark_node *handle_newline(subject *subj) {
 static cmark_node *handle_gfm_autolink(subject *subj, cmark_node *parent, int options) {
   if (!(options & CMARK_OPT_GFM) || subj->last_bracket || !subj->refmap->match_autolink)
     return NULL;
-
-  size_t begin, end;
-  if (!subj->refmap->match_autolink(subj->input.data, subj->input.len, subj->pos, &begin, &end,
-                                    (options & CMARK_OPT_CJK) != 0))
+  unsigned char lead = subj->input.data[subj->pos];
+  if ((lead == 'w' || lead == 'W') && subj->pos < subj->gfm_www_skip_until)
     return NULL;
+
+  size_t begin, end, skip = 0;
+  if (!subj->refmap->match_autolink(subj->input.data, subj->input.len, subj->pos, &begin, &end,
+                                    (options & CMARK_OPT_CJK) != 0, &skip)) {
+    if (skip > (size_t)subj->gfm_www_skip_until)
+      subj->gfm_www_skip_until = (bufsize_t)skip;
+    return NULL;
+  }
   size_t rewind = subj->pos - begin;
   cmark_node *last = parent->last_child;
   if (rewind && (!last || last->type != CMARK_NODE_TEXT || last->source_end != subj->pos ||
@@ -1783,7 +1791,7 @@ static bufsize_t subject_find_special_char(subject *subj, int options) {
     if ((options & CMARK_OPT_GFM) && subj->input.data[n] == '~') return n;
     if (gfm_autolink && subj->input.data[n] == ':' && n + 2 < subj->input.len &&
         subj->input.data[n + 1] == '/' && subj->input.data[n + 2] == '/') return n;
-    if (gfm_autolink && n + 3 < subj->input.len &&
+    if (gfm_autolink && n >= subj->gfm_www_skip_until && n + 3 < subj->input.len &&
         (subj->input.data[n] == 'w' || subj->input.data[n] == 'W') &&
         (subj->input.data[n + 1] == 'w' || subj->input.data[n + 1] == 'W') &&
         (subj->input.data[n + 2] == 'w' || subj->input.data[n + 2] == 'W') && subj->input.data[n + 3] == '.' &&

@@ -77,6 +77,7 @@ All four return a new `Uint32Array` that the caller owns. The layout of each rec
 | `highlights(from, to)` | `[start, end, capture]` triples, sorted. |
 | `folds(from, to)` | `[start, end]` pairs. |
 | `injections(from, to)` | `[contentStart, contentEnd, languageStart, languageEnd]` quads. |
+| `linkTargets(from, to)` | Resolved `{ start, end, labelStart, labelEnd, url }` entries for links intersecting `[from, to)` (inline links, reference links resolved against document definitions, angle-bracket autolinks, and GFM autolinks). |
 
 Inline constructs resolve lazily, only for the leaf blocks that intersect the requested range. Results for unchanged leaves come from a cache.
 

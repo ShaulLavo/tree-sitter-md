@@ -6,6 +6,6 @@
 #include <stdint.h>
 
 bool tsmd_gfm_autolink_match(const uint8_t *data, size_t size, size_t at,
-                             size_t *begin, size_t *end, bool cjk);
+                             size_t *begin, size_t *end, bool cjk, size_t *skip_until);
 
 #endif

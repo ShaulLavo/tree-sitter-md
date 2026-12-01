@@ -9,6 +9,9 @@ uint16_t *tsmd_input(Document *, uint32_t);
 void tsmd_set_text(Document *);
 void tsmd_edit(Document *, uint32_t, uint32_t);
 uint32_t tsmd_decorations(Document *, uint32_t, uint32_t);
+uint32_t tsmd_link_targets(Document *, uint32_t, uint32_t);
+uint32_t *tsmd_link_spans(Document *);
+char *tsmd_link_urls(Document *);
 uint32_t tsmd_semantics(Document *);
 uint32_t tsmd_presentation(Document *, uint32_t);
 void tsmd_semantic_release(Document *);
@@ -233,7 +236,7 @@ static void gfm_domains(void) {
     size_t begin = 0, end = 0;
     const char *source = cases[i].source;
     bool matched = tsmd_gfm_autolink_match((const uint8_t *)source, strlen(source),
-                                          5, &begin, &end, false);
+                                          5, &begin, &end, false, NULL);
     assert(matched == cases[i].valid);
   }
 }
@@ -276,11 +279,44 @@ static void duplicate_ref_rescan(void) {
   tsmd_free(fresh);
 }
 
+static void link_targets_native(void) {
+  Document *doc = test_document(1);
+  const char *v1 = "[ref] www.example.com user@example.com <https://a.test>\n\n[ref]: /one\n";
+  uint16_t buf[128];
+  uint32_t len = 0;
+  for (const char *p = v1; *p; p++)
+    buf[len++] = (uint16_t)(unsigned char)*p;
+  set(doc, buf, len);
+
+  uint32_t count = tsmd_link_targets(doc, 0, len);
+  assert(count == 4);
+  uint32_t *spans = tsmd_link_spans(doc);
+  char *urls = tsmd_link_urls(doc);
+  assert(spans[5] == 4 && !memcmp(urls + spans[4], "/one", 4));
+  assert(spans[11] == 22 && !memcmp(urls + spans[10], "http://www.example.com", 22));
+  assert(spans[17] == 23 && !memcmp(urls + spans[16], "mailto:user@example.com", 23));
+  assert(spans[23] == 14 && !memcmp(urls + spans[22], "https://a.test", 14));
+
+  // Edit the off-screen definition and confirm cached link targets invalidate via e->deps.
+  uint16_t *in = tsmd_input(doc, 3);
+  in[0] = 't';
+  in[1] = 'w';
+  in[2] = 'o';
+  tsmd_edit(doc, 65, 68);
+  count = tsmd_link_targets(doc, 0, 55);
+  assert(count == 4);
+  spans = tsmd_link_spans(doc);
+  urls = tsmd_link_urls(doc);
+  assert(spans[5] == 4 && !memcmp(urls + spans[4], "/two", 4));
+  tsmd_free(doc);
+}
+
 void test_cjk_terminal_dots(void);
 
 int main(void) {
   test_cjk_terminal_dots();
   duplicate_ref_rescan();
+  link_targets_native();
   gfm_domains();
   long_fences();
   table_blocks();

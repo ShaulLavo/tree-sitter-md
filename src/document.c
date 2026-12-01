@@ -15,6 +15,8 @@ static void clear_entry(Cache *e) {
     free(e->deps.v[i]);
   free(e->deps.v);
   free(e->items.v);
+  free(e->links.spans.v);
+  free(e->links.urls);
   free(e);
 }
 static void clear_cache(Document *d) {
@@ -94,15 +96,16 @@ static uint32_t table_alignments(Document *d, const Words *cells) {
   }
   return aligns;
 }
-static void resolve_table_row(Document *d, TSNode row, Words *cells, Words *out, Labels *deps) {
+static void resolve_table_row(Document *d, TSNode row, Words *cells, Words *out, LinkTargets *links,
+                              Labels *deps) {
   gfm_split_table_cells(d, row, cells);
   uint32_t count = cells->n / 4;
   for (uint32_t c = 0; c < count; c++) {
     gfm_leaf_table_cell(d, cells->v[c * 4], cells->v[c * 4 + 1]);
-    inline_resolve(&d->leaf, ATX, d->gfm, d->cjk, d->math, d->defs, out, deps);
+    inline_resolve(&d->leaf, ATX, d->gfm, d->cjk, d->math, d->defs, out, links, deps);
   }
 }
-static void table(Document *d, TSNode node, Words *out, Labels *deps) {
+static void table(Document *d, TSNode node, Words *out, LinkTargets *links, Labels *deps) {
   uint32_t last = start(node), columns = 0, aligns = 0;
   Words cells = {0};
   uint32_t at = out->n;
@@ -120,7 +123,7 @@ static void table(Document *d, TSNode node, Words *out, Labels *deps) {
     last = end(row);
     if (is(row, d->ids.pipe_table_delimiter_row))
       continue;
-    resolve_table_row(d, row, &cells, out, deps);
+    resolve_table_row(d, row, &cells, out, links, deps);
   }
   while (last > start(node) && (text_at(d, last - 1) == '\n' || text_at(d, last - 1) == '\r'))
     last--;
@@ -130,20 +133,23 @@ static void table(Document *d, TSNode node, Words *out, Labels *deps) {
 }
 static void build_leaf_items(Document *d, TSNode node, int kind, GfmTaskItem task, Cache *e) {
   if (kind == TABLE_LEAF) {
-    table(d, node, &e->items, &e->deps);
+    table(d, node, &e->items, &e->links, &e->deps);
     return;
   }
   if (kind == STANDALONE_TASK_LEAF) {
     leaf_single(d, start(node), end(node));
-    inline_resolve(&d->leaf, PARAGRAPH, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->deps);
+    inline_resolve(&d->leaf, PARAGRAPH, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->links,
+                   &e->deps);
     return;
   }
   leaf_build_with_task(d, node, kind, task);
-  inline_resolve(&d->leaf, kind, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->deps);
+  inline_resolve(&d->leaf, kind, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->links, &e->deps);
 }
-static void resolve_leaf(Document *d, TSNode node, int kind, GfmTaskItem task) {
+static Cache *get_or_build_leaf(Document *d, TSNode node, int kind, GfmTaskItem task,
+                                uint32_t *out_base) {
   uint32_t base =
       (kind == PARAGRAPH && !ts_node_is_null(task.task)) ? start(task.task) : start(node);
+  *out_base = base;
   uint64_t key = leaf_key(d, node, kind, task, base);
   uint32_t bucket = key & (CACHE_BUCKETS - 1);
   Cache *e = d->cache[bucket];
@@ -151,20 +157,49 @@ static void resolve_leaf(Document *d, TSNode node, int kind, GfmTaskItem task) {
     e = e->next;
   if (!e) {
     e = calloc(1, sizeof(*e));
+    if (!e)
+      abort();
     e->key = key;
     build_leaf_items(d, node, kind, task, e);
     for (uint32_t i = 0; i < e->items.n; i += 4) {
       e->items.v[i] -= base;
       e->items.v[i + 1] -= base;
     }
+    for (uint32_t i = 0; i < e->links.spans.n; i += 6) {
+      e->links.spans.v[i] -= base;
+      e->links.spans.v[i + 1] -= base;
+      e->links.spans.v[i + 2] -= base;
+      e->links.spans.v[i + 3] -= base;
+    }
     e->next = d->cache[bucket];
     d->cache[bucket] = e;
     d->cache_count++;
   }
   e->used = d->epoch;
+  return e;
+}
+static void resolve_leaf(Document *d, TSNode node, int kind, GfmTaskItem task) {
+  uint32_t base = 0;
+  Cache *e = get_or_build_leaf(d, node, kind, task, &base);
   for (uint32_t i = 0; i < e->items.n; i += 4)
     record(&d->out, e->items.v[i] + base, e->items.v[i + 1] + base, e->items.v[i + 2],
            e->items.v[i + 3]);
+}
+static void resolve_leaf_links(Document *d, TSNode node, int kind, GfmTaskItem task, uint32_t from,
+                               uint32_t to) {
+  uint32_t base = 0;
+  Cache *e = get_or_build_leaf(d, node, kind, task, &base);
+  for (uint32_t i = 0; i < e->links.spans.n; i += 6) {
+    uint32_t s = e->links.spans.v[i] + base;
+    uint32_t end_pos = e->links.spans.v[i + 1] + base;
+    if (end_pos <= from || s >= to)
+      continue;
+    uint32_t ls = e->links.spans.v[i + 2] + base;
+    uint32_t le = e->links.spans.v[i + 3] + base;
+    uint32_t uoff = e->links.spans.v[i + 4];
+    uint32_t ulen = e->links.spans.v[i + 5];
+    link_target(&d->link_out, s, end_pos, ls, le, ulen ? e->links.urls + uoff : "", ulen);
+  }
 }
 static bool has_leaves(Document *d, TSNode n) {
   Ids *i = &d->ids;
@@ -358,7 +393,7 @@ static void rebuild_defs(Document *d) {
     d->defs_visited += d->sources[i].map->size;
     copy_refs(next, d->sources[i].map);
   }
-  if (refs_changed(d->defs, next) || refs_changed(next, d->defs))
+  if (refs_changed(d->defs, next))
     evict_changed_cache_deps(d, next);
   cmark_reference_map_free(d->defs);
   d->defs = next;
@@ -577,21 +612,53 @@ static bool injection(Document *d, TSNode n) {
     record(&d->out, start(content), end(content), a, b);
   return false;
 }
+static bool emit_links(Document *d, TSNode n, TSNode parent, GfmTaskItem task, uint32_t from,
+                       uint32_t to) {
+  Ids *i = &d->ids;
+  uint16_t id = ts_node_symbol(n);
+  if (id == i->paragraph || id == i->reference_definition) {
+    int kind = is(parent, i->setext_heading) ? SETEXT : PARAGRAPH;
+    GfmTaskItem prefix =
+        (!d->gfm && kind == PARAGRAPH && ts_node_eq(n, task.owner)) ? task : (GfmTaskItem){0};
+    resolve_leaf_links(d, n, kind, prefix, from, to);
+    return false;
+  }
+  if (id == i->atx_heading) {
+    resolve_leaf_links(d, n, ATX, (GfmTaskItem){0}, from, to);
+    return false;
+  }
+  if (id == i->pipe_table) {
+    resolve_leaf_links(d, n, TABLE_LEAF, (GfmTaskItem){0}, from, to);
+    return false;
+  }
+  if (id == i->task_checked || id == i->task_unchecked) {
+    bool has_content = !ts_node_is_null(task.owner) && ts_node_eq(n, task.task);
+    if (!has_content)
+      resolve_leaf_links(d, n, STANDALONE_TASK_LEAF, (GfmTaskItem){0}, from, to);
+    return false;
+  }
+  return has_leaves(d, n);
+}
 static void emit_skipped_task_paragraph(Document *d, GfmTaskItem task, TSNode ch, uint32_t from,
-                                        uint32_t to) {
+                                        uint32_t to, int mode) {
   if (d->gfm || ts_node_is_null(task.owner))
     return;
   if (start(task.task) >= to || end(task.owner) <= from || start(ch) > start(task.owner))
     return;
+  if (mode == 3) {
+    resolve_leaf_links(d, task.owner, PARAGRAPH, task, from, to);
+    return;
+  }
   emit_nested_quote_marks(d, task.owner);
   resolve_leaf(d, task.owner, PARAGRAPH, task);
 }
 static bool stop_before_child(Document *d, GfmTaskItem task, TSNode ch, uint32_t from, uint32_t to,
                               int mode) {
-  if (start(ch) < to || (!mode && end(ch) == start(ch)))
+  bool leaf_mode = mode == 0 || mode == 3;
+  if (start(ch) < to || (leaf_mode && end(ch) == start(ch)))
     return false;
-  if (mode == 0)
-    emit_skipped_task_paragraph(d, task, ch, from, to);
+  if (leaf_mode)
+    emit_skipped_task_paragraph(d, task, ch, from, to, mode);
   return true;
 }
 static void visit(Document *d, TSTreeCursor *c, uint32_t from, uint32_t to, int mode, TSNode parent,
@@ -602,11 +669,14 @@ static void visit(Document *d, TSTreeCursor *c, uint32_t from, uint32_t to, int 
     descend = fold(d, n);
   else if (mode == 2)
     descend = injection(d, n);
+  else if (mode == 3)
+    descend = emit_links(d, n, parent, task, from, to);
   else
     descend = emit(d, n, parent, task);
   if (!descend || ts_tree_cursor_goto_first_child_for_byte(c, from * 2) < 0)
     return;
-  GfmTaskItem child_task = mode == 0 ? gfm_task_item_in_range(d, n, from, to) : (GfmTaskItem){0};
+  GfmTaskItem child_task =
+      (mode == 0 || mode == 3) ? gfm_task_item_in_range(d, n, from, to) : (GfmTaskItem){0};
   do {
     TSNode ch = ts_tree_cursor_current_node(c);
     if (stop_before_child(d, child_task, ch, from, to, mode))
@@ -827,6 +897,8 @@ void tsmd_free(Document *d) {
   free(d->ts_read_buf);
   free(d->out.v);
   free(d->spare.v);
+  free(d->link_out.spans.v);
+  free(d->link_out.urls);
   free(d->leaf.text);
   free(d->leaf.starts.v);
   free(d->leaf.ends.v);
@@ -1007,6 +1079,23 @@ void tsmd_edit(Document *d, uint32_t a, uint32_t b) {
 uint32_t tsmd_decorations(Document *d, uint32_t a, uint32_t b) { return output(d, a, b, 0); }
 uint32_t tsmd_folds(Document *d, uint32_t a, uint32_t b) { return output(d, a, b, 1); }
 uint32_t tsmd_injections(Document *d, uint32_t a, uint32_t b) { return output(d, a, b, 2); }
+uint32_t tsmd_link_targets(Document *d, uint32_t from, uint32_t to) {
+  d->link_out.spans.n = 0;
+  d->link_out.url_len = 0;
+  if (!d->tree)
+    return 0;
+  if (to > d->len)
+    to = d->len;
+  if (from >= to)
+    return 0;
+  TSTreeCursor c = ts_tree_cursor_new(ts_tree_root_node(d->tree));
+  visit(d, &c, from, to, 3, (TSNode){0}, (GfmTaskItem){0});
+  ts_tree_cursor_delete(&c);
+  return d->link_out.spans.n / 6;
+}
+uint32_t *tsmd_link_spans(Document *d) { return d->link_out.spans.v; }
+char *tsmd_link_urls(Document *d) { return d->link_out.urls; }
+uint32_t tsmd_link_urls_len(Document *d) { return d->link_out.url_len; }
 uint32_t tsmd_highlights(Document *d, uint32_t a, uint32_t b) {
   output(d, a, b, 0);
   highlights(d);

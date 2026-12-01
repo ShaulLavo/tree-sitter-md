@@ -94,13 +94,13 @@ Bytes of the committed files. Gzip is `gzip -9n`.
 
 | File | Raw | Gzip |
 | --- | ---: | ---: |
-| `tree-sitter-md.wasm` (resolver) | 262,662 | 103,640 |
+| `tree-sitter-md.wasm` (resolver) | 269,593 | 105,963 |
 | `tree-sitter-markdown.wasm` (base grammar) | 136,472 | 27,217 |
 | `tree-sitter-markdown-math.wasm` (math grammar, opt-in) | 142,624 | 28,167 |
-| `js/index.js`, `js/constants.js`, `js/semantic.js` | 14,158 | 4,710 |
+| `js/index.js`, `js/constants.js`, `js/semantic.js` | 16,128 | 5,131 |
 | Host runtime, `web-tree-sitter.wasm` and `web-tree-sitter.js` from tree-sitter-x | 346,119 | 116,103 |
 
-Default `init()` loads only the resolver and base grammar: 399,134 bytes raw and 130,857 gzip (files compressed separately with `gzip -9n`), plus the wrapper. An app that already ships the host runtime adds only those. `tree-sitter-markdown-math.wasm` (+142,624 raw, +28,167 gzip) downloads only when the caller opts in with `init({ math: true })`, `init({ mathGrammar })`, or `initMath()`.
+Default `init()` loads only the resolver and base grammar: 406,065 bytes raw and 133,180 gzip (files compressed separately with `gzip -9n`), plus the wrapper. An app that already ships the host runtime adds only those. `tree-sitter-markdown-math.wasm` (+142,624 raw, +28,167 gzip) downloads only when the caller opts in with `init({ math: true })`, `init({ mathGrammar })`, or `initMath()`.
 
 ```sh
 wc -c tree-sitter-md.wasm tree-sitter-markdown.wasm tree-sitter-markdown-math.wasm
