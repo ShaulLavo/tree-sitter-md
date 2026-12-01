@@ -248,6 +248,7 @@ typedef struct {
 #endif
     uint32_t reference_lines;
     bool simulate;
+    bool disable_tables;
 } Scanner;
 
 // Keep scanner serialization and resolver traversal within the host's fixed bounds.
@@ -301,6 +302,11 @@ static unsigned serialize(Scanner *s, char *buffer) {
 // Read the whole state of a Scanner from a byte buffer
 // `serizalize` and `deserialize` should be fully symmetric.
 static void deserialize(Scanner *s, const char *buffer, unsigned length) {
+    // 1-byte profile control packet (normal serialized scanner state is >= 12 bytes).
+    if (length == 1 && (uint8_t)buffer[0] == 0xfe) {
+        s->disable_tables = true;
+        return;
+    }
 #ifdef TSMD_MATH
     s->math_flow_width = 0;
 #endif
@@ -695,7 +701,7 @@ static bool parse_fenced_code_block(Scanner *s, const char delimiter,
         advance(s, lexer);
         level++;
     }
-    if (level < 3 && valid_symbols[PIPE_TABLE_START])
+    if (!s->disable_tables && level < 3 && valid_symbols[PIPE_TABLE_START])
         return parse_pipe_table(s, lexer, true);
     mark_end(s, lexer);
     // If this is able to close a fenced code block then that is the only valid
@@ -1248,7 +1254,7 @@ static bool parse_minus(Scanner *s, TSLexer *lexer, const bool *valid_symbols) {
         if (success) {
             return true;
         }
-        if (s->simulate && s->matched == s->open_blocks.size &&
+        if (!s->disable_tables && s->simulate && s->matched == s->open_blocks.size &&
             valid_symbols[PIPE_TABLE_START] && !minus_after_whitespace)
             reject_table_delimiter_tail(s, lexer, whitespace_after_minus ? TABLE_CELL_END : TABLE_CELL_DASHES);
     }
@@ -1534,7 +1540,7 @@ static bool parse_pipe_table_delimiter(Scanner *s, TSLexer *lexer, size_t expect
 }
 
 static bool parse_pipe_table(Scanner *s, TSLexer *lexer, bool header_prefix) {
-    if (s->state & STATE_TABLE_REJECTED) return false;
+    if (s->disable_tables || (s->state & STATE_TABLE_REJECTED)) return false;
     // count number of cells
     size_t cell_count = 0;
     // also remember if we see starting and ending pipes, as empty headers have
@@ -1624,7 +1630,14 @@ static bool parse_pipe_table(Scanner *s, TSLexer *lexer, bool header_prefix) {
 
 static bool scan_continuation_interrupt(Scanner *s, TSLexer *lexer, bool table) {
     if (!table) {
-        bool interrupted = scan(s, lexer, paragraph_interrupt_symbols);
+        bool symbols[sizeof(paragraph_interrupt_symbols) / sizeof(bool)];
+        const bool *interrupt_symbols = paragraph_interrupt_symbols;
+        if (s->disable_tables) {
+            memcpy(symbols, paragraph_interrupt_symbols, sizeof(symbols));
+            symbols[PIPE_TABLE_START] = false;
+            interrupt_symbols = symbols;
+        }
+        bool interrupted = scan(s, lexer, interrupt_symbols);
         // A line that closes the paragraph's container ends the paragraph instead,
         // so its new list may still nest an empty item.
         if (interrupted && lexer->result_symbol >= LIST_MARKER_MINUS &&
@@ -1837,7 +1850,7 @@ static bool scan(Scanner *s, TSLexer *lexer, const bool *valid_symbols) {
                 // A < could mark the beginning of a html block
                 return parse_html_block(s, lexer, valid_symbols);
         }
-        if (lexer->lookahead != '\r' && lexer->lookahead != '\n' &&
+        if (!s->disable_tables && lexer->lookahead != '\r' && lexer->lookahead != '\n' &&
             valid_symbols[PIPE_TABLE_START]) {
             mark_end(s, lexer);
             return parse_pipe_table(s, lexer, false);
@@ -1999,6 +2012,7 @@ static bool scan(Scanner *s, TSLexer *lexer, const bool *valid_symbols) {
 void *tree_sitter_markdown_external_scanner_create(void) {
     Scanner *s = (Scanner *)malloc(sizeof(Scanner));
     s->open_blocks.items = (Block *)calloc(1, sizeof(Block));
+    s->disable_tables = false;
 #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
     _Static_assert(ATX_H6_MARKER == ATX_H1_MARKER + 5, "");
 #else

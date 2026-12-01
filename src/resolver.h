@@ -3,6 +3,7 @@
 #include "inlines.h"
 #include "node.h"
 #include "tree_sitter/api.h"
+#include "../grammar/src/tree_sitter/parser.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -39,6 +40,8 @@ typedef struct Document {
   uint32_t len, cap, raw_cap, input_len, input_cap;
   Words lines, out, spare;
   TSParser *parser;
+  const TSLanguage *base_language;
+  TSLanguage cm_language;
   TSTree *tree;
   Ids ids;
   bool gfm, frontmatter, cjk, math;
@@ -96,7 +99,7 @@ uint32_t list_item_indent(Document *d, TSNode item);
 uint32_t leaf_definition_padding(Document *d, TSNode paragraph);
 TSNode leaf_literal_task_prefix(Document *d, TSNode paragraph);
 void leaf_build(Document *d, TSNode node, int kind);
-void leaf_build_plain_table(Document *d, TSNode node, uint32_t limit);
+void leaf_build_plain_table(Document *d, TSNode node);
 void leaf_single(Document *d, uint32_t a, uint32_t b);
 uint32_t strip_definitions(Leaf *leaf, cmark_reference_map *map, Words *records);
 void inline_resolve(Leaf *leaf, int kind, bool gfm, bool cjk, bool math, cmark_reference_map *defs, Words *out,

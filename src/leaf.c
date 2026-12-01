@@ -136,49 +136,34 @@ void leaf_single(Document *d, uint32_t a, uint32_t b) {
   push_lines(d, a, b, &line_start);
   word(&d->leaf.starts, b);
 }
-static uint32_t push_continuations_limit(Document *d, TSNode node, uint32_t from, uint32_t limit,
-                                         bool *line_start) {
+static uint32_t push_continuations(Document *d, TSNode node, uint32_t from, bool *line_start) {
   for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
     TSNode c = ts_node_named_child(node, i);
-    if (start(c) >= limit)
-      break;
     if (is(c, d->ids.block_continuation)) {
       if (start(c) < from)
         continue;
       push_lines(d, from, start(c), line_start);
-      from = end(c) < limit ? end(c) : limit;
+      from = end(c);
       continue;
     }
     if (ts_node_named_child_count(c) && end(c) > from)
-      from = push_continuations_limit(d, c, from, limit, line_start);
+      from = push_continuations(d, c, from, line_start);
   }
   return from;
 }
-static uint32_t push_block_tail_limit(Document *d, TSNode node, uint32_t from, uint32_t limit,
-                                      bool *line_start) {
-  from = push_continuations_limit(d, node, from, limit, line_start);
-  if (from < limit)
-    push_lines(d, from, limit, line_start);
-  return limit;
-}
 static uint32_t push_block_tail(Document *d, TSNode node, uint32_t from, bool *line_start) {
-  return push_block_tail_limit(d, node, from, end(node), line_start);
+  from = push_continuations(d, node, from, line_start);
+  if (from < end(node))
+    push_lines(d, from, end(node), line_start);
+  return end(node);
 }
-void leaf_build_plain_table(Document *d, TSNode node, uint32_t limit) {
+void leaf_build_plain_table(Document *d, TSNode node) {
   leaf_clear(&d->leaf);
   d->leaf.source = d->text;
-  d->leaf.source_end = limit;
+  d->leaf.source_end = end(node);
   bool line_start = true;
-  uint32_t from = start(node);
-  TSNode cur = node;
-  while (!ts_node_is_null(cur) && start(cur) < limit) {
-    uint32_t stop = end(cur) < limit ? end(cur) : limit;
-    from = push_block_tail_limit(d, cur, from, stop, &line_start);
-    if (stop >= limit)
-      break;
-    cur = ts_node_next_named_sibling(cur);
-  }
-  word(&d->leaf.starts, limit);
+  push_block_tail(d, node, start(node), &line_start);
+  word(&d->leaf.starts, end(node));
 }
 TSNode leaf_literal_task_prefix(Document *d, TSNode paragraph) {
   TSNode parent = ts_node_parent(paragraph);

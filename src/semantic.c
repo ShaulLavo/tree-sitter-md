@@ -551,13 +551,9 @@ static void paragraph(Semantic *s, TSNode n, bool *first) {
   paragraph_part(s, l, from, l->n, first);
 }
 static void plain_table(Semantic *s, TSNode n) {
-  Document *d = s->d;
-  PlainTableSpan span = gfm_plain_table_span(d, n);
-  leaf_build_plain_table(d, n, span.end);
-  uint32_t finish = span.code_resume ? gfm_authored_end(d, start(n), span.end)
-                                     : content_end(d, span.end_node);
-  begin(s, "paragraph", start(n), finish);
-  child_array(s, "children"); parse_inlines(s, &d->leaf, 0); child_array_end(s);
+  leaf_build_plain_table(s->d, n);
+  begin(s, "paragraph", start(n), content_end(s->d, n));
+  child_array(s, "children"); parse_inlines(s, &s->d->leaf, 0); child_array_end(s);
 }
 static void heading(Semantic *s, TSNode n, bool setext) {
   uint32_t level = 2; TSNode content = n;
@@ -747,9 +743,9 @@ static void code_source_value(Semantic *s, Leaf *leaf, cmark_node *node, uint32_
   code_source_map(s, &witness.value, value.ptr, value.size, source_a, source_b);
   cmark_strbuf_free(&value); footnotes_source_free(&witness.value); footnotes_source_free(&source);
 }
-static void block_value_lines(Document *d, TSNode n, uint32_t a, uint32_t b, cmark_strbuf *out,
-                              bool preserve_whitespace, bool strip_first) {
-  bool first = !strip_first;
+static void block_value(Document *d, TSNode n, uint32_t a, uint32_t b, cmark_strbuf *out,
+                        bool preserve_whitespace) {
+  bool first = true;
   while (a < b) {
     uint32_t stop = a;
     while (stop < b && d->text[stop] != '\r' && d->text[stop] != '\n') stop++;
@@ -760,10 +756,6 @@ static void block_value_lines(Document *d, TSNode n, uint32_t a, uint32_t b, cma
     if (stop < b) { cmark_strbuf_putc(out, '\n'); if (d->text[stop] == '\r' && stop + 1 < b && d->text[stop + 1] == '\n') stop++; stop++; }
     a = stop;
   }
-}
-static void block_value(Document *d, TSNode n, uint32_t a, uint32_t b, cmark_strbuf *out,
-                        bool preserve_whitespace) {
-  block_value_lines(d, n, a, b, out, preserve_whitespace, false);
 }
 static void normalize_indent(cmark_strbuf *source, uint32_t width, bool skip_first) {
   cmark_strbuf value = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
@@ -992,8 +984,8 @@ static const char *code_fence(Document *d, TSNode n) {
     if (is(ts_node_named_child(n, i), d->ids.fence_delimiter)) fence = "closed";
   return fence;
 }
-static void code(Semantic *s, TSNode n, bool fenced, uint32_t resume_from) {
-  Document *d = s->d; uint32_t a = resume_from ? resume_from : start(n), b = end(n), width = 4;
+static void code(Semantic *s, TSNode n, bool fenced) {
+  Document *d = s->d; uint32_t a = start(n), b = end(n), width = 4;
   TSNode content = find_child(d, n, d->ids.code_fence_content), info = find_child(d, n, d->ids.info_string);
   TSNode opening = find_child(d, n, d->ids.fence_delimiter);
   const char *fence = "indented";
@@ -1005,16 +997,9 @@ static void code(Semantic *s, TSNode n, bool fenced, uint32_t resume_from) {
     fence = code_fence(d, n);
   }
   cmark_strbuf value = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
-  if (!fenced && resume_from) {
-    uint32_t line_start = resume_from;
-    while (line_start > start(n) && d->text[line_start - 1] != '\n' && d->text[line_start - 1] != '\r')
-      line_start--;
-    block_value_lines(d, n, line_start, b, &value, false, true);
-  } else {
-    block_value(d, n, a, b, &value, fenced);
-  }
+  block_value(d, n, a, b, &value, fenced);
   uint32_t first_padding = 0;
-  if (!fenced && !resume_from) {
+  if (!fenced) {
     TSNode parent = ts_node_parent(n);
     if (!is(parent, d->ids.list_item) && !is(parent, d->ids.block_quote))
       first_padding = standalone_code_padding(d, n);
@@ -1043,9 +1028,8 @@ static void code(Semantic *s, TSNode n, bool fenced, uint32_t resume_from) {
     }
     if (at == end(n) && column >= 4) finish = end(n);
   }
-  uint32_t block_start = (!fenced && resume_from) ? resume_from : start(n);
   if (fenced) finish = fence_end(d, n, !strcmp(fence, "closed"));
-  begin(s, "code", block_start, finish); put(s, ",\"value\":");
+  begin(s, "code", start(n), finish); put(s, ",\"value\":");
   // Semantic code excludes the renderer's terminal newline, as mdast does.
   uint32_t value_len = value.size && value.ptr[value.size - 1] == '\n' ? value.size - 1 : value.size;
   literal_string(s, value.ptr, value_len, a, b); put(s, ",\"language\":");
@@ -1186,28 +1170,14 @@ static Spread collect_spread(Semantic *s, TSNode node, uint32_t depth) {
   uint32_t previous = ts_node_is_null(task) ? 0 : end(task), tail = 0;
   bool found = !ts_node_is_null(task), child_found = false;
   Spread result = {0};
-  uint32_t start_i = 0;
-  if (list && gfm_consumed_by_plain_table(d, node, NULL, &start_i) && !start_i)
-    return result;
-  for (uint32_t i = start_i; i < ts_node_named_child_count(node); i++) {
+  for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
     TSNode child = ts_node_named_child(node, i);
     if (!block_kind(d, child) && !is(child, d->ids.list_item)) continue;
-    uint32_t child_start = start(child), resume = 0;
-    if (item && gfm_consumed_by_plain_table(d, child, NULL, &resume)) {
-      if (!resume) continue;
-      child_start = is(child, d->ids.list) ? start(ts_node_named_child(child, resume)) : resume;
-    }
     Spread value = collect_spread(s, child, depth);
-    if (item && !d->gfm && is(child, d->ids.pipe_table)) {
-      PlainTableSpan span = gfm_plain_table_span(d, child);
-      value.end = (span.code_resume || span.list_resume_item)
-                      ? gfm_authored_end(d, start(child), span.end)
-                      : content_end(d, span.end_node);
-    }
     tail = value.end; child_found = true;
     if (quote || (list && !is(child, d->ids.list_item))) continue;
     if (item && !block_kind(d, child)) continue;
-    if (found && gfm_blank_between(d, previous, child_start)) result.spread = true;
+    if (found && gfm_blank_between(d, previous, start(child))) result.spread = true;
     if (list && value.spread) result.spread = true;
     previous = value.end; found = true;
   }
@@ -1241,18 +1211,17 @@ static void item(Semantic *s, TSNode n) {
   }
   block_children(s, n, &first); child_array_end(s);
 }
-static void list(Semantic *s, TSNode n, uint32_t start_item) {
-  Document *d = s->d; TSNode first_item = ts_node_named_child(n, start_item);
-  TSNode marker = ts_node_named_child(first_item, 0);
+static void list(Semantic *s, TSNode n) {
+  Document *d = s->d; TSNode marker = ts_node_named_child(ts_node_named_child(n, 0), 0);
   bool ordered = is(marker, d->ids.marker_dot) || is(marker, d->ids.marker_paren);
-  begin(s, "list", start(first_item), content_end(d, n)); put(s, ordered ? ",\"ordered\":true,\"start\":" : ",\"ordered\":false,\"start\":");
+  begin(s, "list", start(n), content_end(d, n)); put(s, ordered ? ",\"ordered\":true,\"start\":" : ",\"ordered\":false,\"start\":");
   uint32_t value = 0, at = start(marker);
   while (at < end(marker) && ws(d->text[at])) at++;
   while (at < end(marker) && d->text[at] >= '0' && d->text[at] <= '9') value = value * 10 + d->text[at++] - '0';
   if (ordered) number(s, value); else put(s, "null");
   put(s, container_spread(s, n) ? ",\"spread\":true" : ",\"spread\":false"); child_array(s, "items");
   bool first = true;
-  for (uint32_t i = start_item; i < ts_node_named_child_count(n); i++) {
+  for (uint32_t i = 0; i < ts_node_named_child_count(n); i++) {
     TSNode c = ts_node_named_child(n, i); if (!is(c, d->ids.list_item)) continue;
     if (suppress_empty_block(s, c)) continue;
     separator(s, &first); item(s, c);
@@ -1348,26 +1317,16 @@ static void html(Semantic *s, TSNode n) {
 // Keep leaf-only temporaries off the recursive container traversal's Wasm stack.
 static __attribute__((noinline)) void block_leaf(Semantic *s, TSNode n, bool *first) {
   Document *d = s->d; uint16_t id = ts_node_symbol(n); Ids *i = &d->ids;
-  if (id == i->paragraph || id == i->reference_definition) {
-    if (id == i->paragraph && gfm_consumed_by_plain_table(d, n, NULL, NULL)) return;
-    paragraph(s, n, first);
-    return;
-  }
+  if (id == i->paragraph || id == i->reference_definition) { paragraph(s, n, first); return; }
   if (i->math_flow && id == i->math_flow) { math_block(s, n, first); return; }
-  uint32_t code_resume = 0;
   if (id == i->indented_code_block) {
-    if (gfm_consumed_by_plain_table(d, n, NULL, &code_resume) && !code_resume) return;
-    uint32_t from = code_resume ? code_resume : start(n);
     bool content = false;
-    for (uint32_t at = from; at < end(n); at++) if (!ws(d->text[at])) content = true;
+    for (uint32_t at = start(n); at < end(n); at++) if (!ws(d->text[at])) content = true;
     if (!content) return;
-  }
-  if (id == i->html_block) {
-    if (gfm_consumed_by_plain_table(d, n, NULL, NULL)) return;
   }
   separator(s, first);
   if (id == i->atx_heading || id == i->setext_heading) { heading(s, n, id == i->setext_heading); return; }
-  if (id == i->fenced_code_block || id == i->indented_code_block) { code(s, n, id == i->fenced_code_block, code_resume); return; }
+  if (id == i->fenced_code_block || id == i->indented_code_block) { code(s, n, id == i->fenced_code_block); return; }
   if (id == i->html_block) { html(s, n); return; }
   if (id == i->pipe_table) { if (d->gfm) table(s, n); else plain_table(s, n); return; }
   begin(s, "thematicBreak", start(n), content_end(d, n)); put(s, "}");
@@ -1378,10 +1337,8 @@ static void block(Semantic *s, TSNode n, bool *first) {
   if (suppress_empty_block(s, n)) return;
   if (!block_kind(d, n)) { block_children(s, n, first); return; }
   if (id != i->block_quote && id != i->list) { block_leaf(s, n, first); return; }
-  uint32_t list_resume = 0;
-  if (id == i->list && gfm_consumed_by_plain_table(d, n, NULL, &list_resume) && !list_resume) return;
   separator(s, first);
-  if (id == i->list) { list(s, n, list_resume); return; }
+  if (id == i->list) { list(s, n); return; }
   begin(s, "quote", start(n), content_end(d, n)); child_array(s, "children");
   bool child_first = true; block_children(s, n, &child_first); child_array_end(s);
 }

@@ -162,7 +162,7 @@ test('pipe table cell splitting handles escaped pipes and trailing pipes consist
 })
 
 test('disabled GFM pipe table inside blockquote strips continuation prefixes cleanly in records and semantics', () => {
-  const source = '> a | *b*\n> - | -\n> c | [link](/u)'
+  const source = '> a | *b*\n> --- | ---\n> c | [link](/u)'
   const gfmDoc = new MarkdownDocument({ gfm: true })
   const cmDoc = new MarkdownDocument({ gfm: false })
   try {
@@ -191,6 +191,16 @@ test('disabled GFM pipe table inside blockquote strips continuation prefixes cle
     const para = cm.semantics.root.children[0].children[0]
     assert.equal(para.type, 'paragraph')
     assert.ok(!textValues(para).includes('>'), `unexpected quote continuation in ${textValues(para)}`)
+
+    // Single-dash delimiter `- | -` starts a CommonMark bullet list when GFM tables are disabled
+    const bulletSource = '> a | *b*\n> - | -\n> c | [link](/u)'
+    gfmDoc.setText(bulletSource)
+    cmDoc.setText(bulletSource)
+    assert.equal(readAll(gfmDoc, bulletSource).semantics.root.children[0].children[0].type, 'table')
+    assert.deepEqual(
+      readAll(cmDoc, bulletSource).semantics.root.children[0].children.map((c) => c.type),
+      ['paragraph', 'list'],
+    )
   } finally {
     gfmDoc.dispose()
     cmDoc.dispose()
@@ -574,7 +584,7 @@ test('disabled GFM pipe table reclaims adjacent type 7 HTML and non-interrupting
       ['*continued*'],
     )
 
-    // Non-1 ordered item followed by blank line and another item splits cleanly
+    // Non-1 ordered item followed by blank line and another item splits cleanly without overlap
     const listSplit = 'a | b\n--- | ---\n2. *continued*\n\n3. separate\n'
     cmDoc.setText(listSplit)
     const cmListSplit = readAll(cmDoc, listSplit)
@@ -592,6 +602,8 @@ test('disabled GFM pipe table reclaims adjacent type 7 HTML and non-interrupting
     assert.equal(cmListSplit.records.filter((r) => r.kind === Kind.ListItem).length, 1)
     const threeOff = listSplit.indexOf('3.')
     assert.equal(cmListSplit.records.find((r) => r.kind === Kind.List)?.start, threeOff)
+    assert.ok(cmListSplit.semantics.root.children[0].range.end < threeOff)
+    assert.ok(cmListSplit.open.root.children[0].range.end < threeOff)
 
     // Non-1 ordered item followed immediately by `1.` splits into paragraph + ordered list
     const listOne = 'a | b\n--- | ---\n2. *continued*\n1. real\n'
@@ -603,6 +615,50 @@ test('disabled GFM pipe table reclaims adjacent type 7 HTML and non-interrupting
     )
     assert.equal(cmListOne.semantics.root.children[1].start, 1)
     assert.equal(cmListOne.semantics.root.children[1].items.length, 1)
+    assert.ok(cmListOne.semantics.root.children[0].range.end < listOne.indexOf('1.'))
+
+    // Type 7 HTML followed immediately by a heading preserves the heading break
+    const htmlHeading = 'a | b\n--- | ---\n<span>\n# heading\n'
+    cmDoc.setText(htmlHeading)
+    const cmHtmlHeading = readAll(cmDoc, htmlHeading)
+    assert.deepEqual(
+      cmHtmlHeading.semantics.root.children.map((c) => c.type),
+      ['paragraph', 'heading'],
+    )
+    assert.equal(cmHtmlHeading.records.filter((r) => r.kind === Kind.HtmlBlock).length, 0)
+    assert.equal(cmHtmlHeading.records.filter((r) => r.kind === Kind.Heading).length, 1)
+
+    // Non-1 ordered marker followed by quote syntax stays a single CommonMark paragraph
+    const listQuote = 'a | b\n--- | ---\n2. > quoted\n'
+    cmDoc.setText(listQuote)
+    const cmListQuote = readAll(cmDoc, listQuote)
+    assert.deepEqual(
+      cmListQuote.semantics.root.children.map((c) => c.type),
+      ['paragraph'],
+    )
+    assert.equal(cmListQuote.records.filter((r) => r.kind === Kind.List).length, 0)
+    assert.equal(cmListQuote.records.filter((r) => r.kind === Kind.Blockquote).length, 0)
+
+    // Preceding paragraph is not interrupted by a table-shaped suffix under gfm: false
+    const leadPara = 'lead\na | b\n--- | ---\n'
+    cmDoc.setText(leadPara)
+    gfmDoc.setText(leadPara)
+    assert.deepEqual(
+      readAll(gfmDoc, leadPara).semantics.root.children.map((c) => c.type),
+      ['paragraph', 'table'],
+    )
+    assert.deepEqual(
+      readAll(cmDoc, leadPara).semantics.root.children.map((c) => c.type),
+      ['paragraph'],
+    )
+
+    // Setext underline after disabled pipe table creates a setext heading under CommonMark
+    const setextAfter = 'a | b\n--- | ---\n===\n'
+    cmDoc.setText(setextAfter)
+    assert.deepEqual(
+      readAll(cmDoc, setextAfter).semantics.root.children.map((c) => c.type),
+      ['heading'],
+    )
 
     // Quoted large indented continuation completes cleanly in linear time
     const quotedMany = '> a | b\n> --- | ---\n' + '>     continued\n'.repeat(1000)
