@@ -1,5 +1,6 @@
 #include "resolver.h"
 #include "autolink.h"
+#include "gfm.h"
 #include "utf8.h"
 #include <assert.h>
 
@@ -135,43 +136,33 @@ void leaf_single(Document *d, uint32_t a, uint32_t b) {
   push_lines(d, a, b, &line_start);
   word(&d->leaf.starts, b);
 }
-static uint32_t push_block_tail(Document *d, TSNode node, uint32_t from, bool *line_start) {
+static uint32_t push_continuations(Document *d, TSNode node, uint32_t from, bool *line_start) {
   for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
     TSNode c = ts_node_named_child(node, i);
-    if (!is(c, d->ids.block_continuation) || start(c) < from) continue;
-    push_lines(d, from, start(c), line_start); from = end(c);
+    if (is(c, d->ids.block_continuation)) {
+      if (start(c) < from)
+        continue;
+      push_lines(d, from, start(c), line_start);
+      from = end(c);
+      continue;
+    }
+    if (ts_node_named_child_count(c) && end(c) > from)
+      from = push_continuations(d, c, from, line_start);
   }
-  push_lines(d, from, end(node), line_start);
+  return from;
+}
+static uint32_t push_block_tail(Document *d, TSNode node, uint32_t from, bool *line_start) {
+  from = push_continuations(d, node, from, line_start);
+  if (from < end(node))
+    push_lines(d, from, end(node), line_start);
   return end(node);
 }
-static TSNode literal_task_prefix(Document *d, TSNode paragraph) {
-  TSNode parent = ts_node_parent(paragraph), task = {0};
-  if (d->gfm || !is(parent, d->ids.list_item)) return task;
-  for (uint32_t i = 0; i < ts_node_named_child_count(parent); i++) {
-    TSNode child = ts_node_named_child(parent, i);
-    if (is(child, d->ids.task_checked) || is(child, d->ids.task_unchecked)) task = child;
-    if (!is(child, d->ids.paragraph)) continue;
-    if (start(child) != start(paragraph)) return (TSNode){0};
-    break;
-  }
-  if (ts_node_is_null(task)) return task;
-  uint32_t lines = 0;
-  for (uint32_t at = end(task); at < start(paragraph); at++) {
-    uint16_t c = d->text[at];
-    lines += c == '\n' || (c == '\r' && (at + 1 == start(paragraph) || d->text[at + 1] != '\n'));
-    if (lines > 1) return (TSNode){0};
-  }
-  return task;
-}
-static void push_task_prefix(Document *d, TSNode paragraph, uint32_t limit, bool *line_start) {
-  TSNode task = literal_task_prefix(d, paragraph);
-  if (ts_node_is_null(task)) return;
-  uint32_t from = start(task);
-  TSNode parent = ts_node_parent(paragraph);
-  for (uint32_t i = 0; i < ts_node_named_child_count(parent); i++) {
-    TSNode child = ts_node_named_child(parent, i);
-    if (!is(child, d->ids.block_continuation) || start(child) < from || end(child) > limit) continue;
-    push_lines(d, from, start(child), line_start); from = end(child);
+static void push_task_prefix(Document *d, GfmTaskItem task, uint32_t limit, bool *line_start) {
+  if (ts_node_is_null(task.task)) return;
+  uint32_t from = start(task.task);
+  if (task.cont_end > task.cont_start && task.cont_start >= from && task.cont_end <= limit) {
+    push_lines(d, from, task.cont_start, line_start);
+    from = task.cont_end;
   }
   push_lines(d, from, limit, line_start);
 }
@@ -339,7 +330,7 @@ static void retain_code_padding(Document *d, Words *generated) {
   free(generated->v);
 }
 
-void leaf_build(Document *d, TSNode node, int kind) {
+void leaf_build_with_task(Document *d, TSNode node, int kind, GfmTaskItem task) {
   leaf_clear(&d->leaf);
   d->leaf.source = d->text;
   d->leaf.source_end = end(node);
@@ -386,7 +377,7 @@ void leaf_build(Document *d, TSNode node, int kind) {
   // Virtual columns belong to the consumed tab, before any authored inline prefix.
   for (uint32_t i = 0; i < padding; i++) push_character(&d->leaf, ' ', prefix - 1, prefix);
   if (lazy) a = prefix;
-  if (kind == PARAGRAPH) push_task_prefix(d, node, a, &line_start);
+  if (kind == PARAGRAPH) push_task_prefix(d, task, a, &line_start);
   Words generated = {0};
   count = ts_node_named_child_count(in);
   for (uint32_t i = 0; i < count; i++) {
@@ -405,6 +396,9 @@ void leaf_build(Document *d, TSNode node, int kind) {
   if (kind == PARAGRAPH && b < end(node)) b = push_block_tail(d, node, b, &line_start);
   retain_code_padding(d, &generated);
   word(&d->leaf.starts, b);
+}
+void leaf_build(Document *d, TSNode node, int kind) {
+  leaf_build_with_task(d, node, kind, (GfmTaskItem){0});
 }
 static void leaf_record(Leaf *l, Words *out, uint32_t a, uint32_t b, uint32_t kind) {
   if (a > b || b > l->n)

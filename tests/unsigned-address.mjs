@@ -11,7 +11,9 @@ test('Wasm i32 pointers above 2 GiB are unsigned byte offsets', async t => {
   new Uint32Array(memory.buffer, output, 4).set([0, 2, 3, 4])
   new Uint8Array(memory.buffer, semantic, encoded.length).set(encoded)
   let releases = 0
-  class Language {}
+  class Language {
+    metadata = { major_version: 0, minor_version: 2, patch_version: 0 }
+  }
   const host = {
     Language,
     Parser: { async init() {} },

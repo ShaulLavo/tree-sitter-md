@@ -46,11 +46,22 @@ export async function init(options = {}) {
 
 async function load({ grammar, mathGrammar, chatGrammar, resolver }) {
   await Parser.init()
-  language = grammar instanceof Language ? grammar : await Language.load(await bytes(grammar, '../tree-sitter-markdown.wasm'))
+  const base = grammar instanceof Language ? grammar : await Language.load(await bytes(grammar, '../tree-sitter-markdown.wasm'))
   // `chatGrammar` is the deprecated name of `mathGrammar`; it is read only when `mathGrammar` is absent.
   const math = mathGrammar ?? chatGrammar
-  mathLanguage = math instanceof Language ? math : await Language.load(await bytes(math, '../tree-sitter-markdown-math.wasm'))
+  const mathLang = math instanceof Language ? math : await Language.load(await bytes(math, '../tree-sitter-markdown-math.wasm'))
+  checkGrammarVersion(base, 'grammar')
+  checkGrammarVersion(mathLang, 'mathGrammar')
+  language = base
+  mathLanguage = mathLang
   wasm = await loadExtension(await bytes(resolver, '../tree-sitter-md.wasm'))
+}
+
+function checkGrammarVersion(lang, label) {
+  const meta = lang.metadata
+  if (!meta || (meta.major_version === 0 && meta.minor_version < 2)) {
+    throw new Error(`tree-sitter-md: incompatible ${label} version; expected grammar >= 0.2.0`)
+  }
 }
 
 function write(handle, text) {
@@ -98,6 +109,7 @@ export class MarkdownDocument {
   constructor({ gfm = true, frontmatter = false, cjk = false, math = false } = {}) {
     if (!wasm) throw new Error('tree-sitter-md: call init() first')
     this.#handle = wasm.tsmd_new((gfm ? 1 : 0) | (frontmatter ? 2 : 0) | (cjk ? 4 : 0) | (math ? 8 : 0), (math ? mathLanguage : language)[0])
+    if (!this.#handle) throw new Error('tree-sitter-md: incompatible grammar version; expected grammar >= 0.2.0')
     this.#gfm = gfm
     this.#cjk = cjk
     this.#math = math

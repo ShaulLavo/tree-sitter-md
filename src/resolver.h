@@ -3,6 +3,7 @@
 #include "inlines.h"
 #include "node.h"
 #include "tree_sitter/api.h"
+#include "../grammar/src/tree_sitter/parser.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -39,6 +40,8 @@ typedef struct Document {
   uint32_t len, cap, raw_cap, input_len, input_cap;
   Words lines, out, spare;
   TSParser *parser;
+  const TSLanguage *base_language;
+  TSLanguage cm_language;
   TSTree *tree;
   Ids ids;
   bool gfm, frontmatter, cjk, math;
@@ -85,7 +88,7 @@ enum {
   TABLE_DELIMITER_ROW,
   LINK_TEXT
 };
-enum { PARAGRAPH, SETEXT, ATX, TABLE_LEAF };
+enum { PARAGRAPH, SETEXT, ATX, TABLE_LEAF, STANDALONE_TASK_LEAF };
 void reserve(void **p, uint32_t *cap, uint32_t n, size_t size);
 void word(Words *v, uint32_t x);
 void record(Words *v, uint32_t a, uint32_t b, uint32_t kind, uint32_t extra);
@@ -94,7 +97,15 @@ bool leaf_lazy_definition_line(Document *d, TSNode paragraph);
 uint32_t source_column(Document *d, uint32_t at);
 uint32_t list_item_indent(Document *d, TSNode item);
 uint32_t leaf_definition_padding(Document *d, TSNode paragraph);
+typedef struct {
+  TSNode task;
+  TSNode owner;
+  uint32_t cont_start;
+  uint32_t cont_end;
+} GfmTaskItem;
+
 void leaf_build(Document *d, TSNode node, int kind);
+void leaf_build_with_task(Document *d, TSNode node, int kind, GfmTaskItem task);
 void leaf_single(Document *d, uint32_t a, uint32_t b);
 uint32_t strip_definitions(Leaf *leaf, cmark_reference_map *map, Words *records);
 void inline_resolve(Leaf *leaf, int kind, bool gfm, bool cjk, bool math, cmark_reference_map *defs, Words *out,
