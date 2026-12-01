@@ -236,7 +236,7 @@ static void gfm_domains(void) {
     size_t begin = 0, end = 0;
     const char *source = cases[i].source;
     bool matched = tsmd_gfm_autolink_match((const uint8_t *)source, strlen(source),
-                                          5, &begin, &end, false);
+                                          5, &begin, &end, false, NULL);
     assert(matched == cases[i].valid);
   }
 }

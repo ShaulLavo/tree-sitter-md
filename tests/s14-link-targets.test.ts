@@ -311,6 +311,7 @@ test('linkTargets preserves email vs www classification, explicit schemes, leadi
   const edgeText = [
     'www.alice@example.com',
     'Contact: www.alice@example.com and #www.alice@example.com and www.a+b@example.com',
+    'Escaped www: www.a\\+b@example.com',
     'Explicit: mailto:one@example.org xmpp:two@example.org/resource mailto:www.alice@example.com',
     'User path: (www.example.com/@alice) and www.example.com/@bob and www.alice@localhost',
     'BOM url: [x](<&#xFEFF;abc>)',
@@ -327,6 +328,7 @@ test('linkTargets preserves email vs www classification, explicit schemes, leadi
         'mailto:www.alice@example.com',
         'mailto:www.alice@example.com',
         'mailto:www.a+b@example.com',
+        'http://www.a\\+b@example.com',
         'mailto:one@example.org',
         'xmpp:two@example.org/resource',
         'mailto:www.alice@example.com',
@@ -338,12 +340,13 @@ test('linkTargets preserves email vs www classification, explicit schemes, leadi
     )
     const semanticLinks = collectSemanticLinks(doc.semantics().root.children)
     assert.deepEqual(
-      semanticLinks.slice(0, 10).map((l) => l.sourceUrl),
+      semanticLinks.slice(0, 11).map((l) => l.sourceUrl),
       [
         'mailto:www.alice@example.com',
         'mailto:www.alice@example.com',
         'mailto:www.alice@example.com',
         'mailto:www.a+b@example.com',
+        'http://www.a\\+b@example.com',
         'mailto:one@example.org',
         'xmpp:two@example.org/resource',
         'mailto:www.alice@example.com',
@@ -368,6 +371,19 @@ test('linkTargets preserves email vs www classification, explicit schemes, leadi
     assert.equal(singleNodeTargets.length, 8000)
     assert.equal(singleNodeTargets[0].url, 'http://www.example.com/path')
     assert.equal(singleNodeTargets[7999].url, 'http://www.example.com/path')
+
+    // Overlapping www._ prefixes before an email must stay linear in both tokenizer and fallback.
+    const overlapEmail = `${'www._'.repeat(8000)}alice@example.com`
+    doc.setText(overlapEmail)
+    const overlapTargets = doc.linkTargets(0, overlapEmail.length)
+    assert.equal(overlapTargets.length, 1)
+    assert.equal(overlapTargets[0].url, `mailto:${overlapEmail}`)
+
+    const overlapBracket = `[${overlapEmail}]`
+    doc.setText(overlapBracket)
+    const overlapBracketTargets = doc.linkTargets(0, overlapBracket.length)
+    assert.equal(overlapBracketTargets.length, 1)
+    assert.equal(overlapBracketTargets[0].url, `mailto:${overlapEmail}`)
   } finally {
     doc.dispose()
   }
