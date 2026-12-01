@@ -552,8 +552,11 @@ static void paragraph(Semantic *s, TSNode n, bool *first) {
 }
 static void plain_table(Semantic *s, TSNode n) {
   Document *d = s->d;
-  leaf_build_plain_table(d, n);
-  begin(s, "paragraph", start(n), content_end(d, n));
+  PlainTableSpan span = gfm_plain_table_span(d, n);
+  leaf_build_plain_table(d, n, span.end);
+  uint32_t finish = span.code_resume ? gfm_authored_end(d, start(n), span.end)
+                                     : content_end(d, span.end_node);
+  begin(s, "paragraph", start(n), finish);
   child_array(s, "children"); parse_inlines(s, &d->leaf, 0); child_array_end(s);
 }
 static void heading(Semantic *s, TSNode n, bool setext) {
@@ -985,8 +988,8 @@ static const char *code_fence(Document *d, TSNode n) {
     if (is(ts_node_named_child(n, i), d->ids.fence_delimiter)) fence = "closed";
   return fence;
 }
-static void code(Semantic *s, TSNode n, bool fenced) {
-  Document *d = s->d; uint32_t a = start(n), b = end(n), width = 4;
+static void code(Semantic *s, TSNode n, bool fenced, uint32_t resume_from) {
+  Document *d = s->d; uint32_t a = resume_from ? resume_from : start(n), b = end(n), width = 4;
   TSNode content = find_child(d, n, d->ids.code_fence_content), info = find_child(d, n, d->ids.info_string);
   TSNode opening = find_child(d, n, d->ids.fence_delimiter);
   const char *fence = "indented";
@@ -1000,7 +1003,7 @@ static void code(Semantic *s, TSNode n, bool fenced) {
   cmark_strbuf value = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
   block_value(d, n, a, b, &value, fenced);
   uint32_t first_padding = 0;
-  if (!fenced) {
+  if (!fenced && !resume_from) {
     TSNode parent = ts_node_parent(n);
     if (!is(parent, d->ids.list_item) && !is(parent, d->ids.block_quote))
       first_padding = standalone_code_padding(d, n);
@@ -1022,15 +1025,16 @@ static void code(Semantic *s, TSNode n, bool fenced) {
   uint32_t finish = content_end(d, n);
   if (!fenced) {
     uint32_t line = end(n);
-    while (line > start(n) && d->text[line - 1] != '\n' && d->text[line - 1] != '\r') line--;
+    while (line > a && d->text[line - 1] != '\n' && d->text[line - 1] != '\r') line--;
     uint32_t column = 0, at = line;
     while (at < end(n) && (d->text[at] == ' ' || d->text[at] == '\t')) {
       column += d->text[at] == '\t' ? 4 - column % 4 : 1; at++;
     }
     if (at == end(n) && column >= 4) finish = end(n);
   }
+  uint32_t block_start = (!fenced && resume_from) ? resume_from : start(n);
   if (fenced) finish = fence_end(d, n, !strcmp(fence, "closed"));
-  begin(s, "code", start(n), finish); put(s, ",\"value\":");
+  begin(s, "code", block_start, finish); put(s, ",\"value\":");
   // Semantic code excludes the renderer's terminal newline, as mdast does.
   uint32_t value_len = value.size && value.ptr[value.size - 1] == '\n' ? value.size - 1 : value.size;
   literal_string(s, value.ptr, value_len, a, b); put(s, ",\"language\":");
@@ -1319,18 +1323,22 @@ static void html(Semantic *s, TSNode n) {
 static __attribute__((noinline)) void block_leaf(Semantic *s, TSNode n, bool *first) {
   Document *d = s->d; uint16_t id = ts_node_symbol(n); Ids *i = &d->ids;
   if (id == i->paragraph || id == i->reference_definition) {
+    if (id == i->paragraph && gfm_consumed_by_plain_table(d, n, NULL, NULL)) return;
     paragraph(s, n, first);
     return;
   }
   if (i->math_flow && id == i->math_flow) { math_block(s, n, first); return; }
+  uint32_t code_resume = 0;
   if (id == i->indented_code_block) {
+    if (gfm_consumed_by_plain_table(d, n, NULL, &code_resume) && !code_resume) return;
+    uint32_t from = code_resume ? code_resume : start(n);
     bool content = false;
-    for (uint32_t at = start(n); at < end(n); at++) if (!ws(d->text[at])) content = true;
+    for (uint32_t at = from; at < end(n); at++) if (!ws(d->text[at])) content = true;
     if (!content) return;
   }
   separator(s, first);
   if (id == i->atx_heading || id == i->setext_heading) { heading(s, n, id == i->setext_heading); return; }
-  if (id == i->fenced_code_block || id == i->indented_code_block) { code(s, n, id == i->fenced_code_block); return; }
+  if (id == i->fenced_code_block || id == i->indented_code_block) { code(s, n, id == i->fenced_code_block, code_resume); return; }
   if (id == i->html_block) { html(s, n); return; }
   if (id == i->pipe_table) { if (d->gfm) table(s, n); else plain_table(s, n); return; }
   begin(s, "thematicBreak", start(n), content_end(d, n)); put(s, "}");

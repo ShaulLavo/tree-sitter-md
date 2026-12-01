@@ -124,3 +124,138 @@ TSNode gfm_task_content_paragraph(Document *d, TSNode item, TSNode task) {
 bool gfm_task_has_content(Document *d, TSNode item, TSNode task) {
   return !ts_node_is_null(gfm_task_content_paragraph(d, item, task));
 }
+
+static uint32_t block_content_end(Document *d, TSNode n) {
+  uint32_t b = gfm_authored_end(d, start(n), end(n));
+  for (uint32_t i = ts_node_named_child_count(n); i > 0; i--) {
+    TSNode c = ts_node_named_child(n, i - 1);
+    if (end(c) < b)
+      break;
+    if (is(c, d->ids.block_continuation))
+      b = start(c);
+  }
+  return gfm_authored_end(d, start(n), b);
+}
+
+static bool line_is_blank(Document *d, TSNode node, uint32_t line_start, uint32_t line_end) {
+  uint32_t at = line_start;
+  for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
+    TSNode c = ts_node_named_child(node, i);
+    if (!is(c, d->ids.block_continuation))
+      continue;
+    if (start(c) <= at && end(c) > at && end(c) <= line_end)
+      at = end(c);
+  }
+  while (at < line_end && (d->text[at] == ' ' || d->text[at] == '\t'))
+    at++;
+  return at == line_end;
+}
+
+static uint32_t next_line_start(Document *d, uint32_t line_end, uint32_t limit) {
+  if (line_end >= limit)
+    return limit;
+  if (d->text[line_end] == '\r') {
+    line_end++;
+    if (line_end < limit && d->text[line_end] == '\n')
+      line_end++;
+    return line_end;
+  }
+  if (d->text[line_end] == '\n')
+    return line_end + 1;
+  return line_end;
+}
+
+static bool split_indented_code(Document *d, TSNode code, uint32_t *para_end, uint32_t *resume) {
+  uint32_t at = start(code), limit = end(code);
+  *para_end = limit;
+  *resume = 0;
+  bool seen_content = false;
+  while (at < limit) {
+    uint32_t stop = at;
+    while (stop < limit && d->text[stop] != '\n' && d->text[stop] != '\r')
+      stop++;
+    uint32_t next = next_line_start(d, stop, limit);
+    if (!line_is_blank(d, code, at, stop)) {
+      seen_content = true;
+      at = next;
+      continue;
+    }
+    if (!seen_content) {
+      at = next;
+      continue;
+    }
+    *para_end = at;
+    // Advance past all consecutive blank lines to find whether code resumes.
+    uint32_t scan = next;
+    while (scan < limit) {
+      uint32_t s_stop = scan;
+      while (s_stop < limit && d->text[s_stop] != '\n' && d->text[s_stop] != '\r')
+        s_stop++;
+      if (!line_is_blank(d, code, scan, s_stop)) {
+        *resume = scan;
+        break;
+      }
+      scan = next_line_start(d, s_stop, limit);
+    }
+    return true;
+  }
+  return false;
+}
+
+PlainTableSpan gfm_plain_table_span(Document *d, TSNode table) {
+  PlainTableSpan span = {.table = table, .end_node = table, .end = end(table), .code_resume = 0};
+  if (d->gfm || !is(table, d->ids.pipe_table))
+    return span;
+  uint32_t last_end = block_content_end(d, table);
+  TSNode next = ts_node_next_named_sibling(table);
+  while (!ts_node_is_null(next)) {
+    bool is_code = is(next, d->ids.indented_code_block);
+    bool is_para = is(next, d->ids.paragraph);
+    if (!is_code && !is_para)
+      break;
+    if (gfm_blank_between(d, last_end, start(next)))
+      break;
+    if (is_code) {
+      uint32_t para_end = 0, resume = 0;
+      bool split = split_indented_code(d, next, &para_end, &resume);
+      span.end_node = next;
+      span.end = para_end;
+      span.code_resume = resume;
+      if (split)
+        break;
+      last_end = block_content_end(d, next);
+      next = ts_node_next_named_sibling(next);
+      continue;
+    }
+    span.end_node = next;
+    span.end = end(next);
+    last_end = block_content_end(d, next);
+    next = ts_node_next_named_sibling(next);
+  }
+  return span;
+}
+
+bool gfm_consumed_by_plain_table(Document *d, TSNode node, TSNode *owner_table,
+                                 uint32_t *code_resume) {
+  if (d->gfm)
+    return false;
+  if (!is(node, d->ids.indented_code_block) && !is(node, d->ids.paragraph))
+    return false;
+  TSNode cur = ts_node_prev_named_sibling(node);
+  while (!ts_node_is_null(cur)) {
+    if (is(cur, d->ids.pipe_table)) {
+      PlainTableSpan span = gfm_plain_table_span(d, cur);
+      if (start(node) >= span.end)
+        return false;
+      if (owner_table)
+        *owner_table = cur;
+      if (code_resume)
+        *code_resume = ts_node_eq(node, span.end_node) ? span.code_resume : 0;
+      return true;
+    }
+    if (!is(cur, d->ids.indented_code_block) && !is(cur, d->ids.paragraph))
+      return false;
+    cur = ts_node_prev_named_sibling(cur);
+  }
+  return false;
+}

@@ -314,6 +314,18 @@ test('first-row decoration query under gfm: false preserves literal task marker 
       }
       assert.deepEqual(prefixLinks, ['[x]'], source)
 
+      // Query wholly inside the whitespace gap between `[x]` and `item`.
+      const gapEnd = source.startsWith('- [x] ') ? 6 : 8
+      const gap = doc.decorations(5, gapEnd)
+      const gapLinks: string[] = []
+      const gapParas: string[] = []
+      for (let i = 0; i < gap.length; i += 4) {
+        if (gap[i + 2] === Kind.Link) gapLinks.push(source.slice(gap[i], gap[i + 1]))
+        if (gap[i + 2] === Kind.Paragraph) gapParas.push(source.slice(gap[i], gap[i + 1]))
+      }
+      assert.deepEqual(gapLinks, ['[x]'], source)
+      assert.equal(gapParas.length, 1, source)
+
       // Full-document query emits each paragraph and link exactly once.
       const full = readRecords(doc, source.length)
       assert.equal(full.filter((r) => r.kind === Kind.Paragraph).length, 1, source)
@@ -321,6 +333,103 @@ test('first-row decoration query under gfm: false preserves literal task marker 
     } finally {
       doc.dispose()
     }
+  }
+})
+
+test('disabled GFM pipe table merges non-blank indented continuation into one paragraph', () => {
+  const source = 'a | b\n--- | ---\n    *continued*\n'
+  const gfmDoc = new MarkdownDocument({ gfm: true })
+  const cmDoc = new MarkdownDocument({ gfm: false })
+  try {
+    gfmDoc.setText(source)
+    cmDoc.setText(source)
+    const gfm = readAll(gfmDoc, source)
+    const cm = readAll(cmDoc, source)
+
+    assert.deepEqual(
+      gfm.semantics.root.children.map((c) => c.type),
+      ['table', 'code'],
+    )
+    assert.equal(gfm.records.filter((r) => r.kind === Kind.Table).length, 1)
+    assert.equal(gfm.records.filter((r) => r.kind === Kind.CodeBlock).length, 1)
+    assert.equal(gfm.records.filter((r) => r.kind === Kind.Emphasis).length, 0)
+
+    assert.deepEqual(
+      cm.semantics.root.children.map((c) => c.type),
+      ['paragraph'],
+    )
+    assert.equal(
+      walkSemantic(cm.semantics.root).filter((n) => n.type === 'emphasis').length,
+      1,
+    )
+    assert.equal(cm.records.filter((r) => r.kind === Kind.CodeBlock).length, 0)
+    assert.equal(cm.records.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    assert.deepEqual(
+      cm.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
+      ['*continued*'],
+    )
+    // Partial query landing strictly inside the merged indented line still emits the paragraph.
+    const partial = cmDoc.decorations(16, source.length)
+    const partialEm: string[] = []
+    for (let i = 0; i < partial.length; i += 4) {
+      if (partial[i + 2] === Kind.Emphasis) partialEm.push(source.slice(partial[i], partial[i + 1]))
+    }
+    assert.deepEqual(partialEm, ['*continued*'])
+  } finally {
+    gfmDoc.dispose()
+    cmDoc.dispose()
+  }
+})
+
+test('disabled GFM pipe table merges indented continuation and splits after a blank line', () => {
+  const withMore = 'a | b\n--- | ---\n    *continued*\nmore\n'
+  const withBlank = 'a | b\n--- | ---\n    *continued*\n\n    code\n'
+  const quoted = '> a | b\n> --- | ---\n>     *continued*\n'
+
+  const doc = new MarkdownDocument({ gfm: false })
+  try {
+    doc.setText(withMore)
+    const more = readAll(doc, withMore)
+    assert.deepEqual(
+      more.semantics.root.children.map((c) => c.type),
+      ['paragraph'],
+    )
+    assert.equal(more.records.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    assert.equal(more.records.filter((r) => r.kind === Kind.CodeBlock).length, 0)
+    assert.deepEqual(
+      more.records.filter((r) => r.kind === Kind.Emphasis).map((r) => withMore.slice(r.start, r.end)),
+      ['*continued*'],
+    )
+
+    doc.setText(withBlank)
+    const blank = readAll(doc, withBlank)
+    assert.deepEqual(
+      blank.semantics.root.children.map((c) => c.type),
+      ['paragraph', 'code'],
+    )
+    assert.equal(blank.semantics.root.children[1].type, 'code')
+    assert.equal(blank.semantics.root.children[1].value, 'code')
+    assert.equal(blank.records.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    assert.equal(blank.records.filter((r) => r.kind === Kind.CodeBlock).length, 1)
+    assert.deepEqual(
+      blank.records.filter((r) => r.kind === Kind.Emphasis).map((r) => withBlank.slice(r.start, r.end)),
+      ['*continued*'],
+    )
+
+    doc.setText(quoted)
+    const q = readAll(doc, quoted)
+    assert.equal(q.semantics.root.children[0].type, 'quote')
+    assert.deepEqual(
+      q.semantics.root.children[0].children.map((c) => c.type),
+      ['paragraph'],
+    )
+    assert.equal(q.records.filter((r) => r.kind === Kind.CodeBlock).length, 0)
+    assert.deepEqual(
+      q.records.filter((r) => r.kind === Kind.Emphasis).map((r) => quoted.slice(r.start, r.end)),
+      ['*continued*'],
+    )
+  } finally {
+    doc.dispose()
   }
 })
 

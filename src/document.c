@@ -37,13 +37,17 @@ static void clear_sources(Document *d) {
 static uint64_t mix(uint64_t h, uint64_t x) {
   return ((h << 5 | h >> 59) ^ x) * UINT64_C(0x517cc1b727220a95);
 }
-static uint64_t layout_key(Document *d, TSNode node, uint32_t base, uint64_t h) {
+static uint64_t layout_key_limit(Document *d, TSNode node, uint32_t base, uint32_t limit,
+                                 uint64_t h) {
   for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
     TSNode c = ts_node_named_child(node, i);
-    if (is(c, d->ids.block_continuation))
-      h = mix(h, (start(c) - base) | (uint64_t)(end(c) - base) << 32);
-    else if (ts_node_named_child_count(c))
-      h = layout_key(d, c, base, h);
+    if (start(c) >= limit)
+      break;
+    if (is(c, d->ids.block_continuation)) {
+      uint32_t ce = end(c) < limit ? end(c) : limit;
+      h = mix(h, (start(c) - base) | (uint64_t)(ce - base) << 32);
+    } else if (ts_node_named_child_count(c))
+      h = layout_key_limit(d, c, base, limit, h);
   }
   return h;
 }
@@ -57,15 +61,15 @@ static uint64_t prefix_layout_key(Document *d, TSNode parent, uint32_t base, uin
   }
   return h;
 }
-static uint64_t leaf_key(Document *d, TSNode node, int kind, uint32_t base) {
-  uint32_t b = end(node), i = base;
+static uint64_t leaf_key(Document *d, TSNode node, int kind, uint32_t base, uint32_t limit) {
+  uint32_t i = base;
   uint64_t h = UINT64_C(0xcbf29ce484222325) ^ kind;
-  for (; i + 4 <= b; i += 4) {
+  for (; i + 4 <= limit; i += 4) {
     uint64_t x = (uint64_t)d->text[i] | (uint64_t)d->text[i + 1] << 16 |
                  (uint64_t)d->text[i + 2] << 32 | (uint64_t)d->text[i + 3] << 48;
     h = mix(h, x);
   }
-  for (; i < b; i++)
+  for (; i < limit; i++)
     h = mix(h, d->text[i]);
   if (kind == PARAGRAPH) {
     h = mix(h, leaf_lazy_definition_line(d, node));
@@ -75,7 +79,18 @@ static uint64_t leaf_key(Document *d, TSNode node, int kind, uint32_t base) {
       h = prefix_layout_key(d, ts_node_parent(node), base, start(node), h);
     }
   }
-  return layout_key(d, node, base, mix(h, b - base));
+  h = mix(h, limit - base);
+  if (kind == PLAIN_TABLE_LEAF) {
+    TSNode cur = node;
+    while (!ts_node_is_null(cur) && start(cur) < limit) {
+      h = layout_key_limit(d, cur, base, limit, h);
+      if (end(cur) >= limit)
+        break;
+      cur = ts_node_next_named_sibling(cur);
+    }
+    return h;
+  }
+  return layout_key_limit(d, node, base, limit, h);
 }
 static void trim(Document *d, uint32_t *a, uint32_t *b) {
   while (*a < *b && ws(d->text[*a]))
@@ -134,13 +149,13 @@ static void table(Document *d, TSNode node, Words *out, Labels *deps) {
   out->v[at + 3] = (columns < 255 ? columns : 255) | aligns;
   free(cells.v);
 }
-static void build_leaf_items(Document *d, TSNode node, int kind, Cache *e) {
+static void build_leaf_items(Document *d, TSNode node, int kind, uint32_t limit, Cache *e) {
   if (kind == TABLE_LEAF) {
     table(d, node, &e->items, &e->deps);
     return;
   }
   if (kind == PLAIN_TABLE_LEAF) {
-    leaf_build_plain_table(d, node);
+    leaf_build_plain_table(d, node, limit);
     inline_resolve(&d->leaf, PARAGRAPH, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->deps);
     return;
   }
@@ -154,12 +169,15 @@ static void build_leaf_items(Document *d, TSNode node, int kind, Cache *e) {
 }
 static void resolve_leaf(Document *d, TSNode node, int kind) {
   uint32_t base = start(node);
+  uint32_t limit = end(node);
   if (kind == PARAGRAPH) {
     TSNode prefix = leaf_literal_task_prefix(d, node);
     if (!ts_node_is_null(prefix))
       base = start(prefix);
+  } else if (kind == PLAIN_TABLE_LEAF) {
+    limit = gfm_plain_table_span(d, node).end;
   }
-  uint64_t key = leaf_key(d, node, kind, base);
+  uint64_t key = leaf_key(d, node, kind, base, limit);
   uint32_t bucket = key & (CACHE_BUCKETS - 1);
   Cache *e = d->cache[bucket];
   while (e && e->key != key)
@@ -167,7 +185,7 @@ static void resolve_leaf(Document *d, TSNode node, int kind) {
   if (!e) {
     e = calloc(1, sizeof(*e));
     e->key = key;
-    build_leaf_items(d, node, kind, e);
+    build_leaf_items(d, node, kind, limit, e);
     for (uint32_t i = 0; i < e->items.n; i += 4) {
       e->items.v[i] -= base;
       e->items.v[i + 1] -= base;
@@ -377,11 +395,23 @@ static uint32_t item_end(Document *d, TSNode n) {
     e--;
   return e;
 }
-static bool emit(Document *d, TSNode n, uint32_t to) {
+static void emit_plain_table_quote_marks(Document *d, TSNode table) {
+  uint32_t limit = gfm_plain_table_span(d, table).end;
+  TSNode cur = table;
+  while (!ts_node_is_null(cur) && start(cur) < limit) {
+    emit_nested_quote_marks(d, cur);
+    if (end(cur) >= limit)
+      break;
+    cur = ts_node_next_named_sibling(cur);
+  }
+}
+static bool emit(Document *d, TSNode n) {
   Ids *i = &d->ids;
   uint16_t id = ts_node_symbol(n);
   uint32_t s = start(n), e = end(n);
   if (id == i->paragraph || id == i->reference_definition) {
+    if (id == i->paragraph && gfm_consumed_by_plain_table(d, n, NULL, NULL))
+      return false;
     emit_nested_quote_marks(d, n);
     resolve_leaf(d, n, is(ts_node_parent(n), i->setext_heading) ? SETEXT : PARAGRAPH);
     return false;
@@ -404,11 +434,12 @@ static bool emit(Document *d, TSNode n, uint32_t to) {
     return true;
   }
   if (id == i->pipe_table) {
-    emit_nested_quote_marks(d, n);
     if (!d->gfm) {
+      emit_plain_table_quote_marks(d, n);
       resolve_leaf(d, n, PLAIN_TABLE_LEAF);
       return false;
     }
+    emit_nested_quote_marks(d, n);
     TSNode delim = child(n, i->pipe_table_delimiter_row);
     if (!ts_node_is_null(delim))
       record(&d->out, start(delim), end(delim), TABLE_DELIMITER_ROW, 0);
@@ -423,6 +454,12 @@ static bool emit(Document *d, TSNode n, uint32_t to) {
     return false;
   }
   if (id == i->indented_code_block) {
+    uint32_t resume = 0;
+    if (gfm_consumed_by_plain_table(d, n, NULL, &resume)) {
+      if (resume)
+        record(&d->out, resume, e, CODE, 0);
+      return false;
+    }
     record(&d->out, s, e, CODE, 0);
     return false;
   }
@@ -466,22 +503,13 @@ static bool emit(Document *d, TSNode n, uint32_t to) {
     }
   if (id == i->task_checked || id == i->task_unchecked) {
     TSNode parent = ts_node_parent(n);
-    TSNode para = is(parent, i->list_item) ? gfm_task_content_paragraph(d, parent, n) : (TSNode){0};
-    bool has_content = !ts_node_is_null(para);
+    bool has_content = is(parent, i->list_item) && gfm_task_has_content(d, parent, n);
     if (d->gfm && has_content) {
       record(&d->out, s, e, TASK, id == i->task_checked);
       return false;
     }
-    if (!has_content) {
+    if (!has_content)
       resolve_leaf(d, n, STANDALONE_TASK_LEAF);
-      return false;
-    }
-    // Under gfm: false, a range ending before the adjacent paragraph still intersects
-    // this literal task prefix, so emit the owning paragraph leaf once here.
-    if (start(para) >= to) {
-      emit_nested_quote_marks(d, para);
-      resolve_leaf(d, para, PARAGRAPH);
-    }
     return false;
   }
   return true;
@@ -522,6 +550,31 @@ static bool injection(Document *d, TSNode n) {
     record(&d->out, start(content), end(content), a, b);
   return false;
 }
+static void emit_skipped_task_paragraph(Document *d, TSNode parent, TSNode ch, uint32_t from,
+                                        uint32_t to) {
+  if (d->gfm || !is(parent, d->ids.list_item))
+    return;
+  TSNode task = gfm_task_marker(d, parent);
+  if (ts_node_is_null(task) || start(task) >= to)
+    return;
+  TSNode para = gfm_task_content_paragraph(d, parent, task);
+  if (ts_node_is_null(para) || end(para) <= from || start(ch) > start(para))
+    return;
+  emit_nested_quote_marks(d, para);
+  resolve_leaf(d, para, PARAGRAPH);
+}
+static void emit_skipped_plain_table(Document *d, TSNode first_child, uint32_t from, uint32_t to) {
+  if (d->gfm)
+    return;
+  TSNode owner = {0};
+  if (!gfm_consumed_by_plain_table(d, first_child, &owner, NULL))
+    return;
+  PlainTableSpan span = gfm_plain_table_span(d, owner);
+  if (end(owner) <= from && span.end > from && start(owner) < to) {
+    emit_plain_table_quote_marks(d, owner);
+    resolve_leaf(d, owner, PLAIN_TABLE_LEAF);
+  }
+}
 static void visit(Document *d, TSTreeCursor *c, uint32_t from, uint32_t to, int mode) {
   TSNode n = ts_tree_cursor_current_node(c);
   bool descend;
@@ -530,13 +583,18 @@ static void visit(Document *d, TSTreeCursor *c, uint32_t from, uint32_t to, int 
   else if (mode == 2)
     descend = injection(d, n);
   else
-    descend = emit(d, n, to);
+    descend = emit(d, n);
   if (!descend || ts_tree_cursor_goto_first_child_for_byte(c, from * 2) < 0)
     return;
+  if (mode == 0)
+    emit_skipped_plain_table(d, ts_tree_cursor_current_node(c), from, to);
   do {
     TSNode ch = ts_tree_cursor_current_node(c);
-    if (start(ch) >= to && (mode || end(ch) > start(ch)))
+    if (start(ch) >= to && (mode || end(ch) > start(ch))) {
+      if (mode == 0)
+        emit_skipped_task_paragraph(d, n, ch, from, to);
       break;
+    }
     visit(d, c, from, to, mode);
   } while (ts_tree_cursor_goto_next_sibling(c));
   ts_tree_cursor_goto_parent(c);
