@@ -157,25 +157,15 @@ static uint32_t push_block_tail(Document *d, TSNode node, uint32_t from, bool *l
     push_lines(d, from, end(node), line_start);
   return end(node);
 }
-TSNode leaf_literal_task_prefix(Document *d, TSNode paragraph) {
-  TSNode parent = ts_node_parent(paragraph);
-  if (d->gfm || !is(parent, d->ids.list_item))
-    return (TSNode){0};
-  TSNode task = gfm_task_marker(d, parent);
-  if (ts_node_is_null(task))
-    return (TSNode){0};
-  TSNode owner = gfm_task_content_paragraph(d, task);
-  return !ts_node_is_null(owner) && ts_node_eq(owner, paragraph) ? task : (TSNode){0};
-}
-static void push_task_prefix(Document *d, TSNode paragraph, uint32_t limit, bool *line_start) {
-  TSNode task = leaf_literal_task_prefix(d, paragraph);
+static void push_task_prefix(Document *d, TSNode task, uint32_t limit, bool *line_start) {
   if (ts_node_is_null(task)) return;
   uint32_t from = start(task);
-  TSNode parent = ts_node_parent(paragraph);
-  for (uint32_t i = 0; i < ts_node_named_child_count(parent); i++) {
-    TSNode child = ts_node_named_child(parent, i);
-    if (!is(child, d->ids.block_continuation) || start(child) < from || end(child) > limit) continue;
-    push_lines(d, from, start(child), line_start); from = end(child);
+  for (TSNode sib = ts_node_next_named_sibling(task);
+       !ts_node_is_null(sib) && start(sib) < limit;
+       sib = ts_node_next_named_sibling(sib)) {
+    if (!is(sib, d->ids.block_continuation) || end(sib) > limit) continue;
+    push_lines(d, from, start(sib), line_start);
+    from = end(sib);
   }
   push_lines(d, from, limit, line_start);
 }
@@ -343,7 +333,7 @@ static void retain_code_padding(Document *d, Words *generated) {
   free(generated->v);
 }
 
-void leaf_build(Document *d, TSNode node, int kind) {
+void leaf_build_with_task(Document *d, TSNode node, int kind, TSNode task_prefix) {
   leaf_clear(&d->leaf);
   d->leaf.source = d->text;
   d->leaf.source_end = end(node);
@@ -390,7 +380,7 @@ void leaf_build(Document *d, TSNode node, int kind) {
   // Virtual columns belong to the consumed tab, before any authored inline prefix.
   for (uint32_t i = 0; i < padding; i++) push_character(&d->leaf, ' ', prefix - 1, prefix);
   if (lazy) a = prefix;
-  if (kind == PARAGRAPH) push_task_prefix(d, node, a, &line_start);
+  if (kind == PARAGRAPH) push_task_prefix(d, task_prefix, a, &line_start);
   Words generated = {0};
   count = ts_node_named_child_count(in);
   for (uint32_t i = 0; i < count; i++) {
@@ -409,6 +399,9 @@ void leaf_build(Document *d, TSNode node, int kind) {
   if (kind == PARAGRAPH && b < end(node)) b = push_block_tail(d, node, b, &line_start);
   retain_code_padding(d, &generated);
   word(&d->leaf.starts, b);
+}
+void leaf_build(Document *d, TSNode node, int kind) {
+  leaf_build_with_task(d, node, kind, (TSNode){0});
 }
 static void leaf_record(Leaf *l, Words *out, uint32_t a, uint32_t b, uint32_t kind) {
   if (a > b || b > l->n)

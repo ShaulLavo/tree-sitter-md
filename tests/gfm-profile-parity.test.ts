@@ -692,17 +692,30 @@ test('init rejects an incompatible older grammar version before calling its scan
   })
 })
 
-test('CommonMark list item with many blank-separated paragraphs and no task marker stays fast and exact', () => {
+test('CommonMark list item with many blank-separated paragraphs stays fast for unmarked and marked items', () => {
   const cmDoc = new MarkdownDocument({ gfm: false })
   try {
     const paragraphs = Array.from({ length: 500 }, (_, i) => `  para ${i}`).join('\n\n')
-    const source = `- first\n\n${paragraphs}\n`
-    cmDoc.setText(source)
-    const all = readRecords(cmDoc, source.length)
-    assert.equal(all.filter((r) => r.kind === Kind.Paragraph).length, 501)
-    assert.equal(all.filter((r) => r.kind === Kind.Task).length, 0)
-    const tail = readRecordsRange(cmDoc, source.length - 12, source.length - 1)
-    assert.equal(tail.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    const unmarked = `- first\n\n${paragraphs}\n`
+    cmDoc.setText(unmarked)
+    const unmarkedAll = readRecords(cmDoc, unmarked.length)
+    assert.equal(unmarkedAll.filter((r) => r.kind === Kind.Paragraph).length, 501)
+    assert.equal(unmarkedAll.filter((r) => r.kind === Kind.Task).length, 0)
+    const unmarkedTail = readRecordsRange(cmDoc, unmarked.length - 12, unmarked.length - 1)
+    assert.equal(unmarkedTail.filter((r) => r.kind === Kind.Paragraph).length, 1)
+
+    const gap = ' '.repeat(2000)
+    const marked = `- [x]${gap}first\n\n${paragraphs}\n`
+    cmDoc.setText(marked)
+    const markedAll = readRecords(cmDoc, marked.length)
+    const markedParas = markedAll.filter((r) => r.kind === Kind.Paragraph)
+    assert.equal(markedParas.length, 501)
+    assert.equal(markedParas[0].start, 2)
+    assert.equal(markedAll.filter((r) => r.kind === Kind.Task).length, 0)
+    const markedGap = readRecordsRange(cmDoc, 10, 20)
+    assert.equal(markedGap.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    const markedTail = readRecordsRange(cmDoc, marked.length - 12, marked.length - 1)
+    assert.equal(markedTail.filter((r) => r.kind === Kind.Paragraph).length, 1)
   } finally {
     cmDoc.dispose()
   }

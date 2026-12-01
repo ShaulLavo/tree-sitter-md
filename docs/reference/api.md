@@ -22,10 +22,12 @@ Loads the grammars and the resolver into the host's `web-tree-sitter` runtime. C
 
 | Option | Loads | Default |
 | --- | --- | --- |
-| `grammar` | The base block grammar. A `Language` that the host already loaded is used as is. | `../tree-sitter-markdown.wasm`, relative to `js/index.js`. |
-| `mathGrammar` | The math block grammar, used by documents with `math: true`. Accepts the same inputs. | `../tree-sitter-markdown-math.wasm`. |
+| `grammar` | The base block grammar (ABI `>= 15`, metadata version `>= 0.2.0`). A `Language` that the host already loaded is used as is. | `../tree-sitter-markdown.wasm`, relative to `js/index.js`. |
+| `mathGrammar` | The math block grammar, used by documents with `math: true` (ABI `>= 15`, metadata version `>= 0.2.0`). Accepts the same inputs. | `../tree-sitter-markdown-math.wasm`. |
 | `chatGrammar` | Deprecated name of `mathGrammar`, read only when `mathGrammar` is absent. Removed in the next release. | |
 | `resolver` | The inline resolver, loaded as a tree-sitter-x extension. | `../tree-sitter-md.wasm`. |
+
+- Custom grammars supplied via `grammar`, `mathGrammar`, or `chatGrammar` must report ABI `>= 15` and grammar metadata version `>= 0.2.0` so `gfm: false` can configure the block scanner; older grammars are rejected during `init`.
 
 - A default `file:` URL is read with `node:fs/promises`. Any other URL is fetched.
 - Repeated and concurrent calls share the first call's promise, and later options are ignored. A failed call clears that promise, so a retry runs again.
