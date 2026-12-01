@@ -480,14 +480,26 @@ static void dependency(void *ctx, const char *label) {
   reserve((void **)&labels->v, &labels->cap, labels->n + 1, sizeof(char *));
   labels->v[labels->n++] = strdup(label);
 }
-static bool text_node_matches_prefix(const Leaf *l, const cmark_node *n, uint32_t offset) {
+typedef struct {
+  cmark_node *node;
+  const cmark_node *checked;
+  bool prefix;
+} TextCursor;
+
+static bool text_node_matches_prefix(const Leaf *l, const cmark_node *n, uint32_t offset,
+                                     TextCursor *cursor) {
+  if (cursor->checked == n)
+    return cursor->prefix;
   uint32_t len = (uint32_t)n->len;
   uint32_t span = (uint32_t)(n->source_end - n->source_start);
-  return len <= span && !memcmp(l->text + offset + n->source_start, n->data, len);
+  cursor->checked = n;
+  cursor->prefix = len <= span && !memcmp(l->text + offset + n->source_start, n->data, len);
+  return cursor->prefix;
 }
 static void decode_text_node_slice(cmark_strbuf *out, const Leaf *l, const cmark_node *n,
-                                   uint32_t offset, uint32_t low, uint32_t high) {
-  bool prefix = text_node_matches_prefix(l, n, offset);
+                                   uint32_t offset, uint32_t low, uint32_t high,
+                                   TextCursor *cursor) {
+  bool prefix = text_node_matches_prefix(l, n, offset, cursor);
   if (prefix && high > (uint32_t)(n->source_start + n->len))
     high = (uint32_t)(n->source_start + n->len);
   if (low >= high)
@@ -507,15 +519,15 @@ static void decode_text_node_slice(cmark_strbuf *out, const Leaf *l, const cmark
   cmark_strbuf_put(out, part.ptr, part.size);
   cmark_strbuf_free(&part);
 }
-static void emit_autolink_target(const Leaf *leaf, cmark_node **cursor, cmark_node *last,
+static void emit_autolink_target(const Leaf *leaf, TextCursor *cursor, cmark_node *last,
                                  uint32_t offset, uint32_t x, uint32_t y, uint32_t s, uint32_t e,
                                  bool is_email, LinkTargets *links) {
   if (!links)
     return;
-  cmark_node *cur = *cursor;
+  cmark_node *cur = cursor->node;
   while (cur && cur != last && (uint32_t)cur->source_end <= x)
     cur = cur->next;
-  *cursor = cur;
+  cursor->node = cur;
   cmark_strbuf value = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
   for (cmark_node *n = cur; n; n = n->next) {
     if ((uint32_t)n->source_start >= y)
@@ -523,9 +535,9 @@ static void emit_autolink_target(const Leaf *leaf, cmark_node **cursor, cmark_no
     uint32_t low = x > (uint32_t)n->source_start ? x : (uint32_t)n->source_start;
     uint32_t high = y < (uint32_t)n->source_end ? y : (uint32_t)n->source_end;
     if (low < high)
-      decode_text_node_slice(&value, leaf, n, offset, low, high);
+      decode_text_node_slice(&value, leaf, n, offset, low, high, cursor);
     if ((uint32_t)n->source_end <= y && n != last)
-      *cursor = n->next;
+      cursor->node = n->next;
     if (n == last)
       break;
   }
@@ -541,7 +553,7 @@ static void emit_autolink_target(const Leaf *leaf, cmark_node **cursor, cmark_no
 }
 static cmark_node *text_run(Leaf *leaf, cmark_node *n, uint32_t offset, Words *out,
                             LinkTargets *links, bool cjk) {
-  cmark_node *cursor = n;
+  TextCursor cursor = {.node = n, .checked = NULL, .prefix = false};
   uint32_t a = n->source_start, b = n->source_end;
   while (n->next && n->next->type == CMARK_NODE_TEXT && n->next->source_start == b) {
     n = n->next;

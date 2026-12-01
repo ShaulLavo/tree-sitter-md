@@ -311,6 +311,14 @@ test('linkTargets preserves email vs www classification, leading U+FEFF, and lin
     assert.equal(denseTargets.length, 4000)
     assert.equal(denseTargets[0].url, 'http://www.example.com/a&b')
     assert.equal(denseTargets[3999].url, 'http://www.example.com/a&b')
+
+    // Single cmark text node with 8,000 plain fallback links must also stay linear.
+    const singleNodeDense = `[${'www.example.com/path '.repeat(8000)}]`
+    doc.setText(singleNodeDense)
+    const singleNodeTargets = doc.linkTargets(0, singleNodeDense.length)
+    assert.equal(singleNodeTargets.length, 8000)
+    assert.equal(singleNodeTargets[0].url, 'http://www.example.com/path')
+    assert.equal(singleNodeTargets[7999].url, 'http://www.example.com/path')
   } finally {
     doc.dispose()
   }
