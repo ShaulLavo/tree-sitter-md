@@ -288,6 +288,24 @@ static size_t url_extent(const uint8_t *data, size_t size, size_t begin, size_t 
   }
   return cjk ? cjk_autolink_end(data, begin, finish) : finish;
 }
+static bool www_is_email(const uint8_t *data, size_t size, size_t start, size_t finish) {
+  for (size_t j = start; j < finish; j++) {
+    if (data[j] == '@') {
+      size_t email_begin = j;
+      bool has_scheme = false;
+      return email_end((uint8_t *)data, size, j, start, &email_begin, &has_scheme) > 0 &&
+             email_begin == start;
+    }
+    if (cmark_isalnum(data[j]) || strchr(".+-_", data[j]))
+      continue;
+    if (data[j] == '\\' && j + 1 < finish && strchr(".+-_", data[j + 1])) {
+      j++;
+      continue;
+    }
+    return false;
+  }
+  return false;
+}
 static bool autolink_match(const uint8_t *data, size_t size, size_t at,
                            size_t *begin, size_t *end, bool cjk, bool text_fallback) {
   size_t start = at, finish = 0;
@@ -316,6 +334,8 @@ static bool autolink_match(const uint8_t *data, size_t size, size_t at,
   size_t extent = url_extent(data, size, start, finish, cjk);
   finish = start + autolink_delim((uint8_t *)data + start, extent - start, false);
   if (finish <= start)
+    return false;
+  if (!explicit_scheme && www_is_email(data, size, start, finish))
     return false;
   /* Text fallback validates the authored ASCII host; a trailing dot counts once trimmed. */
   if (text_fallback && explicit_scheme && !fallback_host(data + domain, extent - domain))

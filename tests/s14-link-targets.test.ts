@@ -309,9 +309,10 @@ test('linkTargets strictly scopes to [from, to), validates bounds, and stays O(v
 
 test('linkTargets preserves email vs www classification, explicit schemes, leading U+FEFF, and linear scaling', () => {
   const edgeText = [
-    'Contact: #www.alice@example.com',
+    'www.alice@example.com',
+    'Contact: www.alice@example.com and #www.alice@example.com and www.a+b@example.com',
     'Explicit: mailto:one@example.org xmpp:two@example.org/resource mailto:www.alice@example.com',
-    'User path: (www.example.com/@alice) and www.example.com/@bob',
+    'User path: (www.example.com/@alice) and www.example.com/@bob and www.alice@localhost',
     'BOM url: [x](<&#xFEFF;abc>)',
   ].join('\n\n')
 
@@ -323,24 +324,32 @@ test('linkTargets preserves email vs www classification, explicit schemes, leadi
       targets.map((t) => t.url),
       [
         'mailto:www.alice@example.com',
+        'mailto:www.alice@example.com',
+        'mailto:www.alice@example.com',
+        'mailto:www.a+b@example.com',
         'mailto:one@example.org',
         'xmpp:two@example.org/resource',
         'mailto:www.alice@example.com',
         'http://www.example.com/@alice',
         'http://www.example.com/@bob',
+        'http://www.alice@localhost',
         '\ufeffabc',
       ],
     )
     const semanticLinks = collectSemanticLinks(doc.semantics().root.children)
     assert.deepEqual(
-      semanticLinks.slice(0, 6).map((l) => l.sourceUrl),
+      semanticLinks.slice(0, 10).map((l) => l.sourceUrl),
       [
         'mailto:www.alice@example.com',
+        'mailto:www.alice@example.com',
+        'mailto:www.alice@example.com',
+        'mailto:www.a+b@example.com',
         'mailto:one@example.org',
         'xmpp:two@example.org/resource',
         'mailto:www.alice@example.com',
         'http://www.example.com/@alice',
         'http://www.example.com/@bob',
+        'http://www.alice@localhost',
       ],
     )
 
