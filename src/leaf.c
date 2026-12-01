@@ -7,10 +7,18 @@
 void reserve(void **p, uint32_t *cap, uint32_t n, size_t size) {
   if (n <= *cap)
     return;
-  uint32_t next = *cap ? *cap * 2 : 16;
+  if (!size || (size_t)n > SIZE_MAX / size)
+    abort();
+  size_t limit = SIZE_MAX / size;
+  uint32_t max_elems = limit < UINT32_MAX ? (uint32_t)limit : UINT32_MAX;
+  uint32_t next = 16;
+  if (*cap)
+    next = *cap > max_elems / 2 ? max_elems : *cap * 2;
+  if (next > max_elems)
+    next = max_elems;
   if (next < n)
     next = n;
-  *p = realloc(*p, next * size);
+  *p = realloc(*p, (size_t)next * size);
   if (!*p)
     abort();
   *cap = next;

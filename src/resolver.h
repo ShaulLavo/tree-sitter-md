@@ -46,7 +46,7 @@ typedef struct Document {
   uint16_t *slice_buf;
   uint32_t slice_cap;
   uint32_t *batch_meta;
-  uint32_t batch_cap;
+  uint32_t batch_count, batch_cap;
   uint16_t *ts_read_buf;
   uint16_t ts_pair[2];
   Words out, spare;
