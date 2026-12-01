@@ -274,6 +274,56 @@ test('standalone marker-only task items emit literal paragraph and zero Task rec
   }
 })
 
+test('empty leading table cell on a fresh document does not crash in decorations or semantics', () => {
+  const source = '| | b |\n|---|---|\n| | *c* |'
+  const doc = new MarkdownDocument({ gfm: true })
+  try {
+    doc.setText(source)
+    const state = readAll(doc, source)
+    assert.equal(state.records.filter((r) => r.kind === Kind.Table).length, 1)
+    assert.deepEqual(
+      state.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
+      ['*c*'],
+    )
+    assert.equal(state.semantics.root.children[0].type, 'table')
+  } finally {
+    doc.dispose()
+  }
+})
+
+test('first-row decoration query under gfm: false preserves literal task marker links without duplicating records', () => {
+  for (const source of ['- [x]\n  item\n\n[x]: /u', '- [x] item\n\n[x]: /u']) {
+    const doc = new MarkdownDocument({ gfm: false })
+    try {
+      doc.setText(source)
+      const row0 = doc.decorationsForRows(0, 1)
+      const row0Links: string[] = []
+      const row0Paras: string[] = []
+      for (let i = 0; i < row0.length; i += 4) {
+        if (row0[i + 2] === Kind.Link) row0Links.push(source.slice(row0[i], row0[i + 1]))
+        if (row0[i + 2] === Kind.Paragraph) row0Paras.push(source.slice(row0[i], row0[i + 1]))
+      }
+      assert.deepEqual(row0Links, ['[x]'], source)
+      assert.equal(row0Paras.length, 1, source)
+
+      // Partial prefix ending right after `[x]` before the paragraph starts.
+      const prefix = doc.decorations(0, 5)
+      const prefixLinks: string[] = []
+      for (let i = 0; i < prefix.length; i += 4) {
+        if (prefix[i + 2] === Kind.Link) prefixLinks.push(source.slice(prefix[i], prefix[i + 1]))
+      }
+      assert.deepEqual(prefixLinks, ['[x]'], source)
+
+      // Full-document query emits each paragraph and link exactly once.
+      const full = readRecords(doc, source.length)
+      assert.equal(full.filter((r) => r.kind === Kind.Paragraph).length, 1, source)
+      assert.equal(full.filter((r) => r.kind === Kind.Link).length, 1, source)
+    } finally {
+      doc.dispose()
+    }
+  }
+})
+
 test('incremental edits toggling task content and pipe tables agree with fresh parse', () => {
   for (const gfm of [false, true]) {
     for (const math of [false, true]) {

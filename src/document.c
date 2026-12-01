@@ -377,7 +377,7 @@ static uint32_t item_end(Document *d, TSNode n) {
     e--;
   return e;
 }
-static bool emit(Document *d, TSNode n) {
+static bool emit(Document *d, TSNode n, uint32_t to) {
   Ids *i = &d->ids;
   uint16_t id = ts_node_symbol(n);
   uint32_t s = start(n), e = end(n);
@@ -466,13 +466,22 @@ static bool emit(Document *d, TSNode n) {
     }
   if (id == i->task_checked || id == i->task_unchecked) {
     TSNode parent = ts_node_parent(n);
-    bool has_content = is(parent, i->list_item) && gfm_task_has_content(d, parent, n);
+    TSNode para = is(parent, i->list_item) ? gfm_task_content_paragraph(d, parent, n) : (TSNode){0};
+    bool has_content = !ts_node_is_null(para);
     if (d->gfm && has_content) {
       record(&d->out, s, e, TASK, id == i->task_checked);
       return false;
     }
-    if (!has_content)
+    if (!has_content) {
       resolve_leaf(d, n, STANDALONE_TASK_LEAF);
+      return false;
+    }
+    // Under gfm: false, a range ending before the adjacent paragraph still intersects
+    // this literal task prefix, so emit the owning paragraph leaf once here.
+    if (start(para) >= to) {
+      emit_nested_quote_marks(d, para);
+      resolve_leaf(d, para, PARAGRAPH);
+    }
     return false;
   }
   return true;
@@ -521,7 +530,7 @@ static void visit(Document *d, TSTreeCursor *c, uint32_t from, uint32_t to, int 
   else if (mode == 2)
     descend = injection(d, n);
   else
-    descend = emit(d, n);
+    descend = emit(d, n, to);
   if (!descend || ts_tree_cursor_goto_first_child_for_byte(c, from * 2) < 0)
     return;
   do {

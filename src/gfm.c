@@ -63,6 +63,8 @@ void gfm_split_table_cells(Document *d, TSNode row, Words *out) {
 void gfm_leaf_table_cell(Document *d, uint32_t a, uint32_t b) {
   leaf_single(d, a, b);
   Leaf *leaf = &d->leaf;
+  if (!leaf->n)
+    return;
   uint32_t at = 0;
   for (uint32_t j = 0; j < leaf->n; j++) {
     uint32_t from = j;
@@ -103,7 +105,7 @@ TSNode gfm_task_marker(Document *d, TSNode item) {
   return (TSNode){0};
 }
 
-bool gfm_task_has_content(Document *d, TSNode item, TSNode task) {
+TSNode gfm_task_content_paragraph(Document *d, TSNode item, TSNode task) {
   TSNode para = {0};
   for (uint32_t i = 0; i < ts_node_named_child_count(item); i++) {
     TSNode c = ts_node_named_child(item, i);
@@ -113,6 +115,12 @@ bool gfm_task_has_content(Document *d, TSNode item, TSNode task) {
     }
   }
   if (ts_node_is_null(para))
-    return false;
-  return ts_node_is_null(task) || !gfm_blank_between(d, end(task), start(para));
+    return (TSNode){0};
+  if (!ts_node_is_null(task) && gfm_blank_between(d, end(task), start(para)))
+    return (TSNode){0};
+  return para;
+}
+
+bool gfm_task_has_content(Document *d, TSNode item, TSNode task) {
+  return !ts_node_is_null(gfm_task_content_paragraph(d, item, task));
 }
