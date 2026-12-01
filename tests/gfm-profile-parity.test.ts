@@ -1,0 +1,304 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { init, Kind, MarkdownDocument } from '../js/index.js'
+
+await init()
+
+type RecordItem = {
+  readonly start: number
+  readonly end: number
+  readonly kind: number
+  readonly extra: number
+}
+
+function readRecords(doc: MarkdownDocument, length: number): RecordItem[] {
+  const data = doc.decorations(0, length)
+  const out: RecordItem[] = []
+  for (let i = 0; i < data.length; i += 4) {
+    out.push({
+      start: data[i],
+      end: data[i + 1],
+      kind: data[i + 2],
+      extra: data[i + 3],
+    })
+  }
+  return out
+}
+
+function readFolds(doc: MarkdownDocument, length: number): Array<[number, number]> {
+  const data = doc.folds(0, length)
+  const out: Array<[number, number]> = []
+  for (let i = 0; i < data.length; i += 2) out.push([data[i], data[i + 1]])
+  return out
+}
+
+function readAll(doc: MarkdownDocument, source: string) {
+  const { revision: _s, ...semantics } = doc.semantics()
+  const { revision: _o, ...open } = doc.presentation({ input: 'open' })
+  const { revision: _e, ...ended } = doc.presentation({ input: 'ended' })
+  return {
+    records: readRecords(doc, source.length),
+    folds: readFolds(doc, source.length),
+    semantics,
+    open,
+    ended,
+  }
+}
+
+function walkSemantic(node: unknown): Array<Record<string, unknown>> {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return []
+  const record = node as Record<string, unknown>
+  const children = ['children', 'items', 'rows', 'cells'].flatMap((key) =>
+    Array.isArray(record[key]) ? record[key] : [],
+  )
+  return [record].concat(children.flatMap(walkSemantic))
+}
+
+function textValues(node: unknown): string {
+  return walkSemantic(node)
+    .filter((entry) => entry.type === 'text' && typeof entry.value === 'string')
+    .map((entry) => entry.value as string)
+    .join('')
+}
+
+test('gfm: false degrades pipe tables to paragraphs across decorations, folds, semantics, and presentation', () => {
+  const cases = [
+    'a|b\n-|-\n',
+    'a | *b* | [c](/u)\n---|---|---\n1 \\| 2 | **x** | [d](/v) | *extra*\nshort',
+  ]
+  for (const source of cases) {
+    const gfmDoc = new MarkdownDocument({ gfm: true })
+    const cmDoc = new MarkdownDocument({ gfm: false })
+    try {
+      gfmDoc.setText(source)
+      cmDoc.setText(source)
+      const gfm = readAll(gfmDoc, source)
+      const cm = readAll(cmDoc, source)
+
+      assert.equal(gfm.records.filter((r) => r.kind === Kind.Table).length, 1)
+      assert.equal(gfm.records.filter((r) => r.kind === Kind.TableDelimiterRow).length, 1)
+      // Root section + pipe_table fold under GFM; only root section fold when GFM is disabled.
+      assert.equal(gfm.folds.length, 2)
+      assert.deepEqual(
+        gfm.semantics.root.children.map((c) => c.type),
+        ['table'],
+      )
+
+      assert.equal(cm.records.filter((r) => r.kind === Kind.Table).length, 0)
+      assert.equal(cm.records.filter((r) => r.kind === Kind.TableDelimiterRow).length, 0)
+      assert.equal(cm.folds.length, 1)
+      assert.equal(cm.records.filter((r) => r.kind === Kind.Paragraph).length, 1)
+      assert.deepEqual(
+        cm.semantics.root.children.map((c) => c.type),
+        ['paragraph'],
+      )
+      assert.deepEqual(cm.open.root, cm.semantics.root)
+      assert.deepEqual(cm.ended.root, cm.semantics.root)
+
+      if (source.includes('*b*')) {
+        assert.deepEqual(
+          cm.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
+          ['*b*', '*extra*'],
+        )
+        assert.deepEqual(
+          cm.records.filter((r) => r.kind === Kind.Link).map((r) => source.slice(r.start, r.end)),
+          ['[c](/u)', '[d](/v)'],
+        )
+        // Under GFM, editor records decorate every authored cell (matching mdast), while
+        // semantic table rows normalize to the 3 delimiter columns.
+        assert.deepEqual(
+          gfm.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
+          ['*b*', '*extra*'],
+        )
+        assert.equal(
+          walkSemantic(gfm.semantics.root).filter((n) => n.type === 'emphasis').length,
+          1,
+        )
+      }
+    } finally {
+      gfmDoc.dispose()
+      cmDoc.dispose()
+    }
+  }
+})
+
+test('pipe table cell splitting handles escaped pipes and trailing pipes consistently in records and semantics', () => {
+  const source = '| `a\\|b` | *c\\|d* |\n| --- | ---: |\n| x \\| y | **z** | *ignored* |\n| solo |'
+  const doc = new MarkdownDocument({ gfm: true })
+  try {
+    doc.setText(source)
+    const state = readAll(doc, source)
+    const tableRecord = state.records.find((r) => r.kind === Kind.Table)
+    assert.ok(tableRecord)
+    assert.equal(tableRecord.extra & 255, 2)
+    assert.equal((tableRecord.extra >>> 8) & 3, 0)
+    assert.equal((tableRecord.extra >>> 10) & 3, 3)
+
+    assert.deepEqual(
+      state.records.filter((r) => r.kind === Kind.CodeSpan).map((r) => source.slice(r.start, r.end)),
+      ['`a\\|b`'],
+    )
+    assert.deepEqual(
+      state.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
+      ['*c\\|d*', '*ignored*'],
+    )
+    assert.deepEqual(
+      state.records.filter((r) => r.kind === Kind.Strong).map((r) => source.slice(r.start, r.end)),
+      ['**z**'],
+    )
+    const semTable = state.semantics.root.children[0]
+    assert.equal(semTable.type, 'table')
+    assert.deepEqual(semTable.align, [null, 'right'])
+    assert.equal(semTable.rows.length, 3)
+    assert.equal(walkSemantic(semTable).filter((n) => n.type === 'code').length, 1)
+    assert.equal(walkSemantic(semTable).filter((n) => n.type === 'emphasis').length, 1)
+  } finally {
+    doc.dispose()
+  }
+})
+
+test('disabled GFM pipe table inside blockquote strips continuation prefixes cleanly in records and semantics', () => {
+  const source = '> a | *b*\n> - | -\n> c | [link](/u)'
+  const gfmDoc = new MarkdownDocument({ gfm: true })
+  const cmDoc = new MarkdownDocument({ gfm: false })
+  try {
+    gfmDoc.setText(source)
+    cmDoc.setText(source)
+    const gfm = readAll(gfmDoc, source)
+    const cm = readAll(cmDoc, source)
+
+    assert.equal(gfm.records.filter((r) => r.kind === Kind.Table).length, 1)
+    assert.equal(gfm.folds.length, 3) // section + blockquote + table
+
+    assert.equal(cm.records.filter((r) => r.kind === Kind.Table).length, 0)
+    assert.equal(cm.records.filter((r) => r.kind === Kind.TableDelimiterRow).length, 0)
+    assert.equal(cm.records.filter((r) => r.kind === Kind.Paragraph).length, 1)
+    assert.equal(cm.records.filter((r) => r.kind === Kind.QuoteMark).length, 3)
+    assert.deepEqual(
+      cm.records.filter((r) => r.kind === Kind.Emphasis).map((r) => source.slice(r.start, r.end)),
+      ['*b*'],
+    )
+    assert.deepEqual(
+      cm.records.filter((r) => r.kind === Kind.Link).map((r) => source.slice(r.start, r.end)),
+      ['[link](/u)'],
+    )
+    assert.equal(cm.folds.length, 2) // section + blockquote only, no table fold
+    assert.equal(cm.semantics.root.children[0].type, 'quote')
+    const para = cm.semantics.root.children[0].children[0]
+    assert.equal(para.type, 'paragraph')
+    assert.ok(!textValues(para).includes('>'), `unexpected quote continuation in ${textValues(para)}`)
+  } finally {
+    gfmDoc.dispose()
+    cmDoc.dispose()
+  }
+})
+
+test('task items with content honor gfm flag and avoid leaf cache collisions under gfm: false', () => {
+  const source = '- [x] same\n- [ ] same\n- same\n\n[x]: /u'
+  const gfmDoc = new MarkdownDocument({ gfm: true })
+  const cmDoc = new MarkdownDocument({ gfm: false })
+  try {
+    gfmDoc.setText(source)
+    cmDoc.setText(source)
+    const gfm = readAll(gfmDoc, source)
+    const cm = readAll(cmDoc, source)
+
+    assert.deepEqual(
+      gfm.records
+        .filter((r) => r.kind === Kind.Task)
+        .map((r) => [source.slice(r.start, r.end), r.extra]),
+      [
+        ['[x]', 1],
+        ['[ ]', 0],
+      ],
+    )
+    assert.equal(gfm.records.filter((r) => r.kind === Kind.Link).length, 0)
+
+    assert.equal(cm.records.filter((r) => r.kind === Kind.Task).length, 0)
+    assert.deepEqual(
+      cm.records
+        .filter((r) => r.kind === Kind.Paragraph)
+        .map((r) => source.slice(r.start, r.end)),
+      ['[x] same', '[ ] same', 'same'],
+    )
+    assert.deepEqual(
+      cm.records.filter((r) => r.kind === Kind.Link).map((r) => source.slice(r.start, r.end)),
+      ['[x]'],
+    )
+    assert.deepEqual(
+      walkSemantic(cm.semantics.root)
+        .filter((n) => n.type === 'listItem')
+        .map((n) => n.checked),
+      [null, null, null],
+    )
+    assert.deepEqual(
+      walkSemantic(cm.semantics.root)
+        .filter((n) => n.type === 'link')
+        .map((n) => n.url),
+      ['/u'],
+    )
+  } finally {
+    gfmDoc.dispose()
+    cmDoc.dispose()
+  }
+})
+
+test('standalone marker-only task items emit literal paragraph and zero Task records under both profiles', () => {
+  const sources = ['- [x]', '- [ ]', '- [x]\n\n  later', '- [x]\n\n[x]: /u']
+  for (const gfm of [false, true]) {
+    for (const source of sources) {
+      const doc = new MarkdownDocument({ gfm })
+      try {
+        doc.setText(source)
+        const state = readAll(doc, source)
+        assert.equal(state.records.filter((r) => r.kind === Kind.Task).length, 0, `${gfm}:${source}`)
+        const paragraphs = state.records.filter((r) => r.kind === Kind.Paragraph)
+        assert.ok(paragraphs.length >= 1, `${gfm}:${source}`)
+        assert.deepEqual([paragraphs[0].start, paragraphs[0].end], [2, 5])
+        const listItems = walkSemantic(state.semantics.root).filter((n) => n.type === 'listItem')
+        assert.deepEqual(
+          listItems.map((n) => n.checked),
+          [null],
+        )
+        const expectedLinks = source.includes('[x]: /u') ? ['[x]'] : []
+        assert.deepEqual(
+          state.records.filter((r) => r.kind === Kind.Link).map((r) => source.slice(r.start, r.end)),
+          expectedLinks,
+        )
+        assert.deepEqual(state.ended.root, state.semantics.root)
+        if (!gfm || source.includes('\n')) assert.deepEqual(state.open.root, state.semantics.root)
+      } finally {
+        doc.dispose()
+      }
+    }
+  }
+})
+
+test('incremental edits toggling task content and pipe tables agree with fresh parse', () => {
+  for (const gfm of [false, true]) {
+    for (const math of [false, true]) {
+      const doc = new MarkdownDocument({ gfm, math })
+      const fresh = new MarkdownDocument({ gfm, math })
+      let text = '- [x]\n\n> a | *b*\n> - | -\n'
+      try {
+        doc.setText(text)
+        const edits: Array<[number, number, string]> = [
+          [5, 5, ' item'],
+          [5, 10, ''],
+          [text.length, text.length, '> c | d\n'],
+          [0, 0, '[x]: /u\n\n'],
+          [0, 9, ''],
+        ]
+        for (const [from, to, insert] of edits) {
+          doc.edit(from, to, insert)
+          text = text.slice(0, from) + insert + text.slice(to)
+          fresh.setText(text)
+          assert.deepEqual(readAll(doc, text), readAll(fresh, text))
+        }
+      } finally {
+        doc.dispose()
+        fresh.dispose()
+      }
+    }
+  }
+})

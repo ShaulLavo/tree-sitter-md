@@ -1,5 +1,6 @@
 #include "resolver.h"
 #include "autolink.h"
+#include "gfm.h"
 #include "houdini.h"
 #include "utf8.h"
 #include "footnote.h"
@@ -223,16 +224,10 @@ static TSNode final_math(Document *d, TSNode n) {
 static uint32_t math_container_end(Document *d, TSNode container, TSNode math) {
   return math_eof_prefix(d, math) ? end(container) : math_owned_end(d, math);
 }
-static uint32_t authored_end(Document *d, uint32_t a, uint32_t limit) {
-  uint32_t b = limit;
-  while (b > a && ws(d->text[b - 1])) b--;
-  while (b < limit && (d->text[b] == ' ' || d->text[b] == '\t')) b++;
-  return b;
-}
 static uint32_t content_end(Document *d, TSNode n) {
   TSNode math = final_math(d, n);
   if (!ts_node_is_null(math)) return math_container_end(d, n, math);
-  uint32_t b = authored_end(d, start(n), end(n));
+  uint32_t b = gfm_authored_end(d, start(n), end(n));
   /* A trailing container marker is owned even when its final leaf ends earlier. */
   if (is(n, d->ids.block_quote) || is(n, d->ids.list)) return b;
   for (uint32_t i = ts_node_named_child_count(n); i > 0; i--) {
@@ -242,7 +237,7 @@ static uint32_t content_end(Document *d, TSNode n) {
     b = content_end(d, c);
     break;
   }
-  return authored_end(d, start(n), b);
+  return gfm_authored_end(d, start(n), b);
 }
 static void inline_children(Semantic *, Leaf *, cmark_node *, uint32_t, bool);
 static void code_source_value(Semantic *, Leaf *, cmark_node *, uint32_t, uint32_t, uint32_t);
@@ -557,7 +552,7 @@ static void paragraph(Semantic *s, TSNode n, bool *first) {
 }
 static void plain_table(Semantic *s, TSNode n) {
   Document *d = s->d;
-  leaf_single(d, start(n), end(n));
+  leaf_build_plain_table(d, n);
   begin(s, "paragraph", start(n), content_end(d, n));
   child_array(s, "children"); parse_inlines(s, &d->leaf, 0); child_array_end(s);
 }
@@ -1049,14 +1044,6 @@ static void code(Semantic *s, TSNode n, bool fenced) {
   put(s, ",\"fence\":\""); put(s, fence); put(s, "\"}");
   free(clean); cmark_strbuf_free(&metadata); cmark_strbuf_free(&value);
 }
-static bool blank_between(Document *d, uint32_t a, uint32_t b) {
-  uint32_t lines = 0;
-  for (; a < b; a++) {
-    if (d->text[a] == '\r') { lines++; if (a + 1 < b && d->text[a + 1] == '\n') a++; }
-    else if (d->text[a] == '\n') lines++;
-  }
-  return lines > 1;
-}
 static bool block_kind(Document *d, TSNode n) {
   uint16_t id = ts_node_symbol(n); Ids *i = &d->ids;
   return id == i->paragraph || id == i->reference_definition || id == i->atx_heading || id == i->setext_heading ||
@@ -1095,12 +1082,8 @@ static bool empty_inline_block(Semantic *s, TSNode node, int kind) {
   cmark_node_free(root); s->defs->ref_size = budget;
   return empty;
 }
-static TSNode task_marker(Document *document, TSNode item) {
-  TSNode checked = find_child(document, item, document->ids.task_checked);
-  return ts_node_is_null(checked) ? find_child(document, item, document->ids.task_unchecked) : checked;
-}
 static bool empty_task(Semantic *s, TSNode node) {
-  TSNode task = task_marker(s->d, node);
+  TSNode task = gfm_task_marker(s->d, node);
   if (ts_node_is_null(task)) return true;
   if (!s->d->gfm) return false;
   leaf_single(s->d, start(task), end(task));
@@ -1184,7 +1167,7 @@ static Spread collect_spread(Semantic *s, TSNode node, uint32_t depth) {
   bool item = is(node, d->ids.list_item);
   if (!quote && !list && !item) return (Spread){content_end(d, node), false};
   if (quote) depth++;
-  TSNode task = item ? task_marker(d, node) : (TSNode){0};
+  TSNode task = item ? gfm_task_marker(d, node) : (TSNode){0};
   uint32_t previous = ts_node_is_null(task) ? 0 : end(task), tail = 0;
   bool found = !ts_node_is_null(task), child_found = false;
   Spread result = {0};
@@ -1195,7 +1178,7 @@ static Spread collect_spread(Semantic *s, TSNode node, uint32_t depth) {
     tail = value.end; child_found = true;
     if (quote || (list && !is(child, d->ids.list_item))) continue;
     if (item && !block_kind(d, child)) continue;
-    if (found && blank_between(d, previous, start(child))) result.spread = true;
+    if (found && gfm_blank_between(d, previous, start(child))) result.spread = true;
     if (list && value.spread) result.spread = true;
     previous = value.end; found = true;
   }
@@ -1218,10 +1201,8 @@ static void item(Semantic *s, TSNode n) {
   Document *d = s->d; begin(s, "listItem", start(n), content_end(d, n));
   put(s, container_spread(s, n) ? ",\"spread\":true" : ",\"spread\":false");
   put(s, ",\"checked\":");
-  TSNode task = task_marker(d, n);
-  TSNode paragraph = find_child(d, n, d->ids.paragraph);
-  bool has_content = !ts_node_is_null(paragraph) &&
-    (ts_node_is_null(task) || !blank_between(d, end(task), start(paragraph)));
+  TSNode task = gfm_task_marker(d, n);
+  bool has_content = gfm_task_has_content(d, n, task);
   if (d->gfm && has_content && is(task, d->ids.task_checked)) put(s, "true");
   else if (d->gfm && has_content && is(task, d->ids.task_unchecked)) put(s, "false");
   else put(s, "null");
@@ -1248,46 +1229,13 @@ static void list(Semantic *s, TSNode n) {
   }
   child_array_end(s);
 }
-static void cell_bounds(Document *d, Words *out, uint32_t a, uint32_t b, uint32_t from, uint32_t to) {
-  while (a < b && ws(d->text[a])) a++;
-  while (b > a && ws(d->text[b - 1])) b--;
-  word(out, a); word(out, b); word(out, from); word(out, to);
-}
-static void cells(Document *d, TSNode row, Words *out) {
-  uint32_t a = start(row), b = authored_end(d, a, end(row)), finish = b;
-  while (a < b && ws(d->text[a])) a++;
-  uint32_t owner = a;
-  while (b > a && ws(d->text[b - 1])) b--;
-  if (a < b && d->text[a] == '|') a++;
-  bool trailing = b > a && d->text[b - 1] == '|';
-  if (trailing) {
-    uint32_t escapes = 0, at = b - 1;
-    while (at > a && d->text[--at] == '\\') escapes++;
-    trailing = !(escapes % 2);
-  }
-  if (trailing) b--;
-  uint32_t from = a;
-  for (; a < b; a++) {
-    if (d->text[a] == '\\' && a + 1 < b) { a++; continue; }
-    if (d->text[a] != '|') continue;
-    cell_bounds(d, out, from, a, owner, a); from = a + 1; owner = a;
-  }
-  cell_bounds(d, out, from, b, owner, finish);
-}
 static void table_cell(Semantic *s, uint32_t a, uint32_t b, uint32_t from, uint32_t to) {
   begin(s, "tableCell", from, to); child_array(s, "children");
-  leaf_single(s->d, a, b);
-  Leaf *leaf = &s->d->leaf; uint32_t at = 0;
-  for (uint32_t j = 0; j < leaf->n; j++) {
-    uint32_t start = j;
-    if (leaf->text[j] == '\\' && j + 1 < leaf->n && leaf->text[j + 1] == '|') j++;
-    leaf->text[at] = leaf->text[j]; leaf->starts.v[at] = leaf->starts.v[start]; leaf->ends.v[at++] = leaf->ends.v[j];
-  }
-  leaf->n = at; leaf->text[at] = 0; leaf->starts.v[at] = b;
-  parse_inlines(s, leaf, 0); child_array_end(s);
+  gfm_leaf_table_cell(s->d, a, b);
+  parse_inlines(s, &s->d->leaf, 0); child_array_end(s);
 }
 static void table_row(Semantic *s, TSNode row, uint32_t columns) {
-  Words positions = {0}; cells(s->d, row, &positions);
+  Words positions = {0}; gfm_split_table_cells(s->d, row, &positions);
   uint32_t from = start(row);
   while (from < end(row) && (s->d->text[from] == ' ' || s->d->text[from] == '\t')) from++;
   begin(s, "tableRow", from, content_end(s->d, row)); child_array(s, "cells");
@@ -1304,7 +1252,7 @@ static void table_row(Semantic *s, TSNode row, uint32_t columns) {
 }
 static void table(Semantic *s, TSNode n) {
   Document *d = s->d; TSNode delimiter = find_child(d, n, d->ids.pipe_table_delimiter_row);
-  Words positions = {0}; cells(d, delimiter, &positions); uint32_t columns = positions.n / 4;
+  Words positions = {0}; gfm_split_table_cells(d, delimiter, &positions); uint32_t columns = positions.n / 4;
   uint32_t from = start(n);
   while (from < end(n) && (d->text[from] == ' ' || d->text[from] == '\t')) from++;
   begin(s, "table", from, content_end(d, n)); put(s, ",\"align\":[");

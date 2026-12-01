@@ -1,5 +1,6 @@
 #include "resolver.h"
 #include "autolink.h"
+#include "gfm.h"
 #include "utf8.h"
 #include <assert.h>
 
@@ -135,6 +136,22 @@ void leaf_single(Document *d, uint32_t a, uint32_t b) {
   push_lines(d, a, b, &line_start);
   word(&d->leaf.starts, b);
 }
+void leaf_build_plain_table(Document *d, TSNode node) {
+  leaf_clear(&d->leaf);
+  d->leaf.source = d->text;
+  d->leaf.source_end = end(node);
+  bool line_start = true;
+  uint32_t from = start(node);
+  for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
+    TSNode c = ts_node_named_child(node, i);
+    if (!is(c, d->ids.block_continuation) || start(c) < from)
+      continue;
+    push_lines(d, from, start(c), &line_start);
+    from = end(c);
+  }
+  push_lines(d, from, end(node), &line_start);
+  word(&d->leaf.starts, end(node));
+}
 static uint32_t push_block_tail(Document *d, TSNode node, uint32_t from, bool *line_start) {
   for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
     TSNode c = ts_node_named_child(node, i);
@@ -144,7 +161,7 @@ static uint32_t push_block_tail(Document *d, TSNode node, uint32_t from, bool *l
   push_lines(d, from, end(node), line_start);
   return end(node);
 }
-static TSNode literal_task_prefix(Document *d, TSNode paragraph) {
+TSNode leaf_literal_task_prefix(Document *d, TSNode paragraph) {
   TSNode parent = ts_node_parent(paragraph), task = {0};
   if (d->gfm || !is(parent, d->ids.list_item)) return task;
   for (uint32_t i = 0; i < ts_node_named_child_count(parent); i++) {
@@ -154,17 +171,12 @@ static TSNode literal_task_prefix(Document *d, TSNode paragraph) {
     if (start(child) != start(paragraph)) return (TSNode){0};
     break;
   }
-  if (ts_node_is_null(task)) return task;
-  uint32_t lines = 0;
-  for (uint32_t at = end(task); at < start(paragraph); at++) {
-    uint16_t c = d->text[at];
-    lines += c == '\n' || (c == '\r' && (at + 1 == start(paragraph) || d->text[at + 1] != '\n'));
-    if (lines > 1) return (TSNode){0};
-  }
+  if (ts_node_is_null(task) || gfm_blank_between(d, end(task), start(paragraph)))
+    return (TSNode){0};
   return task;
 }
 static void push_task_prefix(Document *d, TSNode paragraph, uint32_t limit, bool *line_start) {
-  TSNode task = literal_task_prefix(d, paragraph);
+  TSNode task = leaf_literal_task_prefix(d, paragraph);
   if (ts_node_is_null(task)) return;
   uint32_t from = start(task);
   TSNode parent = ts_node_parent(paragraph);

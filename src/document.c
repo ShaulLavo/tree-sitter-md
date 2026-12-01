@@ -1,4 +1,5 @@
 #include "resolver.h"
+#include "gfm.h"
 #define CACHE_BUCKETS 16384
 
 static TSNode child(TSNode node, uint16_t id) {
@@ -46,8 +47,18 @@ static uint64_t layout_key(Document *d, TSNode node, uint32_t base, uint64_t h) 
   }
   return h;
 }
-static uint64_t leaf_key(Document *d, TSNode node, int kind) {
-  uint32_t a = start(node), b = end(node), i = a;
+static uint64_t prefix_layout_key(Document *d, TSNode parent, uint32_t base, uint32_t limit,
+                                  uint64_t h) {
+  for (uint32_t i = 0; i < ts_node_named_child_count(parent); i++) {
+    TSNode c = ts_node_named_child(parent, i);
+    if (!is(c, d->ids.block_continuation) || start(c) < base || end(c) > limit)
+      continue;
+    h = mix(h, (start(c) - base) | (uint64_t)(end(c) - base) << 32);
+  }
+  return h;
+}
+static uint64_t leaf_key(Document *d, TSNode node, int kind, uint32_t base) {
+  uint32_t b = end(node), i = base;
   uint64_t h = UINT64_C(0xcbf29ce484222325) ^ kind;
   for (; i + 4 <= b; i += 4) {
     uint64_t x = (uint64_t)d->text[i] | (uint64_t)d->text[i + 1] << 16 |
@@ -59,8 +70,12 @@ static uint64_t leaf_key(Document *d, TSNode node, int kind) {
   if (kind == PARAGRAPH) {
     h = mix(h, leaf_lazy_definition_line(d, node));
     h = mix(h, leaf_definition_padding(d, node));
+    if (base < start(node)) {
+      h = mix(h, start(node) - base);
+      h = prefix_layout_key(d, ts_node_parent(node), base, start(node), h);
+    }
   }
-  return layout_key(d, node, a, mix(h, b - a));
+  return layout_key(d, node, base, mix(h, b - base));
 }
 static void trim(Document *d, uint32_t *a, uint32_t *b) {
   while (*a < *b && ws(d->text[*a]))
@@ -68,43 +83,12 @@ static void trim(Document *d, uint32_t *a, uint32_t *b) {
   while (*b > *a && ws(d->text[*b - 1]))
     (*b)--;
 }
-static void cell(Words *cells, Document *d, uint32_t a, uint32_t b) {
-  trim(d, &a, &b);
-  word(cells, a);
-  word(cells, b);
-}
-static void split_cells(Document *d, uint32_t a, uint32_t b, Words *cells) {
-  cells->n = 0;
-  while (a < b && ws(d->text[a]))
-    a++;
-  if (a < b && d->text[a] == '|')
-    a++;
-  uint32_t begin = a;
-  while (a < b) {
-    if (d->text[a] == '\\') {
-      a += 2;
-      continue;
-    }
-    if (d->text[a] == '|') {
-      cell(cells, d, begin, a);
-      begin = a + 1;
-    }
-    a++;
-  }
-  trim(d, &begin, &b);
-  if (b > begin)
-    cell(cells, d, begin, b);
-}
-static uint32_t table_cells(Document *d, Words *cells, bool delimiter, Words *out, Labels *deps) {
-  uint32_t aligns = 0;
-  for (uint32_t j = 0; j < cells->n; j += 2) {
-    uint32_t a = cells->v[j], b = cells->v[j + 1];
-    if (!delimiter) {
-      leaf_single(d, a, b);
-      inline_resolve(&d->leaf, ATX, d->gfm, d->cjk, d->math, d->defs, out, deps);
-      continue;
-    }
-    bool left = d->text[a] == ':', right = b > a && d->text[b - 1] == ':';
+static uint32_t table_alignments(Document *d, const Words *cells) {
+  uint32_t aligns = 0, columns = cells->n / 4;
+  for (uint32_t c = 0; c < columns && c < 12; c++) {
+    uint32_t a = cells->v[c * 4], b = cells->v[c * 4 + 1];
+    bool left = a < b && d->text[a] == ':';
+    bool right = a < b && d->text[b - 1] == ':';
     uint32_t bits = 0;
     if (left && right)
       bits = 2;
@@ -112,26 +96,37 @@ static uint32_t table_cells(Document *d, Words *cells, bool delimiter, Words *ou
       bits = 1;
     else if (right)
       bits = 3;
-    if (j < 24)
-      aligns |= bits << (8 + j);
+    aligns |= bits << (8 + c * 2);
   }
   return aligns;
+}
+static void resolve_table_row(Document *d, TSNode row, Words *cells, Words *out, Labels *deps) {
+  gfm_split_table_cells(d, row, cells);
+  uint32_t count = cells->n / 4;
+  for (uint32_t c = 0; c < count; c++) {
+    gfm_leaf_table_cell(d, cells->v[c * 4], cells->v[c * 4 + 1]);
+    inline_resolve(&d->leaf, ATX, d->gfm, d->cjk, d->math, d->defs, out, deps);
+  }
 }
 static void table(Document *d, TSNode node, Words *out, Labels *deps) {
   uint32_t last = start(node), columns = 0, aligns = 0;
   Words cells = {0};
   uint32_t at = out->n;
   record(out, start(node), 0, TABLE, 0);
+  TSNode delim = child(node, d->ids.pipe_table_delimiter_row);
+  if (!ts_node_is_null(delim)) {
+    gfm_split_table_cells(d, delim, &cells);
+    columns = cells.n / 4;
+    aligns = table_alignments(d, &cells);
+  }
   for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
     TSNode row = ts_node_named_child(node, i);
     if (is(row, d->ids.block_continuation))
       continue;
     last = end(row);
-    split_cells(d, start(row), last, &cells);
-    bool delimiter = is(row, d->ids.pipe_table_delimiter_row);
-    if (delimiter)
-      columns = cells.n / 2;
-    aligns |= table_cells(d, &cells, delimiter, out, deps);
+    if (is(row, d->ids.pipe_table_delimiter_row))
+      continue;
+    resolve_table_row(d, row, &cells, out, deps);
   }
   while (last > start(node) && (d->text[last - 1] == '\n' || d->text[last - 1] == '\r'))
     last--;
@@ -139,21 +134,40 @@ static void table(Document *d, TSNode node, Words *out, Labels *deps) {
   out->v[at + 3] = (columns < 255 ? columns : 255) | aligns;
   free(cells.v);
 }
+static void build_leaf_items(Document *d, TSNode node, int kind, Cache *e) {
+  if (kind == TABLE_LEAF) {
+    table(d, node, &e->items, &e->deps);
+    return;
+  }
+  if (kind == PLAIN_TABLE_LEAF) {
+    leaf_build_plain_table(d, node);
+    inline_resolve(&d->leaf, PARAGRAPH, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->deps);
+    return;
+  }
+  if (kind == STANDALONE_TASK_LEAF) {
+    leaf_single(d, start(node), end(node));
+    inline_resolve(&d->leaf, PARAGRAPH, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->deps);
+    return;
+  }
+  leaf_build(d, node, kind);
+  inline_resolve(&d->leaf, kind, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->deps);
+}
 static void resolve_leaf(Document *d, TSNode node, int kind) {
-  uint64_t key = leaf_key(d, node, kind);
-  uint32_t bucket = key & (CACHE_BUCKETS - 1), base = start(node);
+  uint32_t base = start(node);
+  if (kind == PARAGRAPH) {
+    TSNode prefix = leaf_literal_task_prefix(d, node);
+    if (!ts_node_is_null(prefix))
+      base = start(prefix);
+  }
+  uint64_t key = leaf_key(d, node, kind, base);
+  uint32_t bucket = key & (CACHE_BUCKETS - 1);
   Cache *e = d->cache[bucket];
   while (e && e->key != key)
     e = e->next;
   if (!e) {
     e = calloc(1, sizeof(*e));
     e->key = key;
-    if (kind == TABLE_LEAF)
-      table(d, node, &e->items, &e->deps);
-    else {
-      leaf_build(d, node, kind);
-      inline_resolve(&d->leaf, kind, d->gfm, d->cjk, d->math, d->defs, &e->items, &e->deps);
-    }
+    build_leaf_items(d, node, kind, e);
     for (uint32_t i = 0; i < e->items.n; i += 4) {
       e->items.v[i] -= base;
       e->items.v[i + 1] -= base;
@@ -390,10 +404,14 @@ static bool emit(Document *d, TSNode n) {
     return true;
   }
   if (id == i->pipe_table) {
+    emit_nested_quote_marks(d, n);
+    if (!d->gfm) {
+      resolve_leaf(d, n, PLAIN_TABLE_LEAF);
+      return false;
+    }
     TSNode delim = child(n, i->pipe_table_delimiter_row);
     if (!ts_node_is_null(delim))
       record(&d->out, start(delim), end(delim), TABLE_DELIMITER_ROW, 0);
-    emit_nested_quote_marks(d, n);
     resolve_leaf(d, n, TABLE_LEAF);
     return false;
   }
@@ -447,7 +465,14 @@ static bool emit(Document *d, TSNode n) {
       return false;
     }
   if (id == i->task_checked || id == i->task_unchecked) {
-    record(&d->out, s, e, TASK, id == i->task_checked);
+    TSNode parent = ts_node_parent(n);
+    bool has_content = is(parent, i->list_item) && gfm_task_has_content(d, parent, n);
+    if (d->gfm && has_content) {
+      record(&d->out, s, e, TASK, id == i->task_checked);
+      return false;
+    }
+    if (!has_content)
+      resolve_leaf(d, n, STANDALONE_TASK_LEAF);
     return false;
   }
   return true;
@@ -458,7 +483,7 @@ static bool fold(Document *d, TSNode n) {
   trim(d, &a, &b);
   bool foldable = !strcmp(kind, "section") || is(n, d->ids.fenced_code_block) || (d->math && is(n, d->ids.math_flow)) ||
                   is(n, d->ids.block_quote) || is(n, d->ids.list_item) ||
-                  is(n, d->ids.pipe_table) || is(n, d->ids.html_block);
+                  (d->gfm && is(n, d->ids.pipe_table)) || is(n, d->ids.html_block);
   for (uint32_t j = a; foldable && j < b; j++) {
     if (d->text[j] == '\n') {
       word(&d->out, a);
