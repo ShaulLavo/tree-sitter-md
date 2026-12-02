@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -20,6 +22,8 @@ jobs:
       - name: Check unused code and dependencies
         run: bun run check:unused
       - name: Check copy-paste duplication
+        env:
+          JSCPD_BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: bun run check:duplicates
       - name: Install pinned WASI SDK
         run: |

@@ -1,15 +1,18 @@
 {
-  "path": ["js", "scripts", "tests", "bench", "experiments", "src"],
-  "format": ["typescript", "javascript", "c"],
+  "path": ["js", "scripts", "tests", "bench", "experiments", "src", "grammar"],
+  "format": ["typescript", "javascript", "c", "c-header"],
   "minLines": 10,
   "minTokens": 100,
   "mode": "mild",
-  "threshold": 0,
   "reporters": ["console"],
   "absolute": true,
   "gitignore": true,
   "ignore": [
     "**/node_modules/**",
-    "bench/web/lezer.min.js"
+    "bench/web/lezer.min.js",
+    "grammar/src/parser.c",
+    "grammar/math/src/parser.c",
+    "grammar/src/tree_sitter/**",
+    "grammar/math/src/tree_sitter/**"
   ]
 }

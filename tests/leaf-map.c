@@ -1,9 +1,12 @@
 // Included directly so the test can drive the static multi-segment path.
 #include "../src/leaf.c"
+#include "buffer.h"
+#include "utf8.h"
 #include <assert.h>
 #include <stdio.h>
-// Scalar baseline is the independent mapping oracle (reuses push_character from leaf.c).
+// Scalar baseline uses cmark's independent UTF-8 encoder as the mapping oracle.
 static void slow_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
+  cmark_strbuf buf = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
   while (a < b) {
     uint32_t c = text_at(d, a), n = 1;
     if (*line_start && (c == ' ' || c == '\t')) {
@@ -20,11 +23,22 @@ static void slow_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
       c = 0xfffd;
     if (!c)
       c = 0xfffd;
-    push_character(&d->leaf, c, a, a + n);
+    cmark_strbuf_clear(&buf);
+    cmark_utf8proc_encode_char((int32_t)c, &buf);
+    Leaf *l = &d->leaf;
+    reserve((void **)&l->text, &l->cap, l->n + (uint32_t)buf.size + 1, 1);
+    memcpy(l->text + l->n, buf.ptr, (size_t)buf.size);
+    l->n += (uint32_t)buf.size;
+    l->text[l->n] = 0;
+    for (bufsize_t i = 0; i < buf.size; i++) {
+      word(&l->starts, a);
+      word(&l->ends, a + n);
+    }
     a += n;
     if (c == '\n')
       *line_start = true;
   }
+  cmark_strbuf_free(&buf);
 }
 static void free_leaf(Leaf *l) {
   free(l->text);

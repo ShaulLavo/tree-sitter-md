@@ -130,19 +130,19 @@ export function fromLezer(text, tree, { refcheck = false } = {}) {
     else if (LZ[name]) {
       const entry = item(text, LZ[name], s, e)
       out.push(entry)
-      recordLezerReference(name, text, cursor.node, entry, defs, refs)
+      recordLezerReference(name, text, cursor, entry, defs, refs)
     }
   } while (cursor.next())
   return finish(out, refcheck ? refs.filter(([, l]) => !defs.has(l)).map(([e]) => e) : [])
 }
-function recordLezerReference(name, text, node, entry, defs, refs) {
+function recordLezerReference(name, text, cursor, entry, defs, refs) {
   if (name === 'LinkReference') {
-    const label = node.getChild('LinkLabel')
+    const label = cursor.node.getChild('LinkLabel')
     if (label) defs.add(normalizeIdentifier(text.slice(label.from + 1, label.to - 1)))
     return
   }
   if (name !== 'Link' && name !== 'Image') return
-  const label = lezerRefLabel(text, node)
+  const label = lezerRefLabel(text, cursor.node)
   if (label !== null) refs.push([entry, label])
 }
 function lezerRefLabel(text, node) {

@@ -27,7 +27,7 @@
       ],
       "project": [
         "js/**/*.{js,d.ts}",
-        "scripts/**/*.mjs",
+        "scripts/**/*.{mjs,ts}",
         "tests/**/*.{mjs,ts,js,d.mts}",
         "experiments/**/*.mjs"
       ],
@@ -51,12 +51,17 @@
         "spec.mjs",
         "web/preparation.js"
       ],
-      "project": [
-        "*.mjs",
-        "web/*.js"
-      ],
       "ignoreUnresolved": [
         "/js/index.js"
+      ]
+    },
+    "grammar": {
+      "entry": [
+        "grammar.js",
+        "math/grammar.js"
+      ],
+      "ignoreDependencies": [
+        "tree-sitter-cli"
       ]
     }
   }

@@ -16,7 +16,7 @@
 
 /// <reference types="tree-sitter-cli/dsl" />
 
-const common = require('./common/common');
+const { punctuation_without } = require('./common/common.js');
 
 const PUNCTUATION_CHARACTERS_REGEX = '!-/:-@\\[-`\\{-~';
 
@@ -264,7 +264,7 @@ module.exports = grammar({
         _text: $ => /[^\[\r\n][^\r\n]*/,
 
         // Word tokens, for the HTML blocks whose end condition can sit anywhere in a line.
-        _word_line: $ => prec.right(repeat1(choice($._word, $._whitespace, common.punctuation_without($, [])))),
+        _word_line: $ => prec.right(repeat1(choice($._word, $._whitespace, punctuation_without($, [])))),
         _word: $ => new RegExp('[^' + PUNCTUATION_CHARACTERS_REGEX + ' \\t\\n\\r]+'),
         _last_token_punctuation: $ => choice(),
         _whitespace: $ => /[ \t]+/,
