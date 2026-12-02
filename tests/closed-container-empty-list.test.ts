@@ -14,13 +14,17 @@ function blocks(source: string): readonly SemanticBlock[] {
   } finally { document.dispose() }
 }
 
+function childBlocks(block: SemanticBlock): readonly SemanticBlock[] {
+  if (block.type === 'list') return block.items.flatMap(item => item.children)
+  if (block.type === 'quote') return block.children
+  return []
+}
+
 // The `* *` line's outer item holds either a nested empty list or the literal `*`.
 function listAt(candidates: readonly SemanticBlock[], at: number): SemanticBlock | undefined {
   for (const block of candidates) {
     if (block.type === 'list' && block.range.start === at) return block
-    const inner = block.type === 'list' ? block.items.flatMap(item => item.children)
-      : block.type === 'quote' ? block.children : []
-    const found = listAt(inner, at)
+    const found = listAt(childBlocks(block), at)
     if (found) return found
   }
 }

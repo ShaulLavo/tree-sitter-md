@@ -61,6 +61,7 @@ const selected: PresentationSnapshot = document.presentation({ input })
 if (selected.input === 'ended') {
   const narrowed: SemanticRoot = selected.root
   const empty: readonly [] = selected.provisional
+  void [narrowed, empty]
 }
 
 const sourceCode: SemanticInline = {
@@ -120,4 +121,10 @@ const unitsMoved: number = stats.unitsMoved
 const targets: LinkTarget[] = document.linkTargets(0, 1)
 const openWithSource = document.presentation({ input: 'open', source: slice })
 const endedWithSource = document.presentation({ input: 'ended', source: slice })
-void [initPromise, mathInitPromise, unitsMoved, targets, openWithSource, endedWithSource]
+void [
+  exactRoot, exactInline, inventedImage, destination,
+  openInput, endedInput, finalRoot, emptyProvisional, emptySuppressed, openExact,
+  missingMap, incompleteAtom, contributionLength, sourceLink,
+  missingSource, missingGfmSource, missingOrigin, literalValue,
+  initPromise, mathInitPromise, unitsMoved, targets, openWithSource, endedWithSource,
+]

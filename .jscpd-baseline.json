@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "fingerprints": {
+    "945eff40868dd52e": 1
+  },
+  "reasons": {
+    "945eff40868dd52e": "Inherited upstream tree-sitter-markdown scanner: PLUS_METADATA and MINUS_METADATA frontmatter delimiters share the same trailing-whitespace and newline scan."
+  }
+}

@@ -29,30 +29,34 @@ const server = Bun.serve({
     })
   },
 })
+async function measureCase(browser, port, root, round, name, text) {
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await page.goto(`http://127.0.0.1:${port}/`)
+    await page.waitForFunction(() => typeof window.measurePreparation === 'function')
+    const result = await page.evaluate(source => window.measurePreparation(source), text)
+    console.log(JSON.stringify({ root, round, name, ...result }))
+  } finally {
+    await context.close()
+  }
+}
+
+async function measureRoot(browser, port, root) {
+  currentRoot = root
+  const payload = ['js/index.js', 'tree-sitter-md.wasm', 'tree-sitter-markdown.wasm', 'node_modules/web-tree-sitter/web-tree-sitter.js', 'node_modules/web-tree-sitter/web-tree-sitter.wasm'].map(file => {
+    const bytes = readFileSync(join(root, file))
+    return { file, raw: bytes.length, gzip: gzipSync(bytes, { level: 9 }).length }
+  })
+  console.log(JSON.stringify({ root, browser: browser.version(), payload }))
+  for (let round = 0; round < 3; round++) {
+    for (const [name, text] of cases) await measureCase(browser, port, root, round, name, text)
+  }
+}
+
 const browser = await chromium.launch()
 try {
-  for (const root of roots) {
-    currentRoot = root
-    const payload = ['js/index.js', 'tree-sitter-md.wasm', 'tree-sitter-markdown.wasm', 'node_modules/web-tree-sitter/web-tree-sitter.js', 'node_modules/web-tree-sitter/web-tree-sitter.wasm'].map(file => {
-      const bytes = readFileSync(join(root, file))
-      return { file, raw: bytes.length, gzip: gzipSync(bytes, { level: 9 }).length }
-    })
-    console.log(JSON.stringify({ root, browser: browser.version(), payload }))
-    for (let round = 0; round < 3; round++) {
-      for (const [name, text] of cases) {
-        const context = await browser.newContext()
-        try {
-          const page = await context.newPage()
-          await page.goto(`http://127.0.0.1:${server.port}/`)
-          await page.waitForFunction(() => typeof window.measurePreparation === 'function')
-          const result = await page.evaluate(source => window.measurePreparation(source), text)
-          console.log(JSON.stringify({ root, round, name, ...result }))
-        } finally {
-          await context.close()
-        }
-      }
-    }
-  }
+  for (const root of roots) await measureRoot(browser, server.port, root)
 } finally {
   await browser.close()
   server.stop()

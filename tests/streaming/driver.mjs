@@ -295,7 +295,9 @@ export function runFixtureMatrix(MarkdownDocument, manifest, { observePresentati
   const exact = { ...counts(context.exact), checks: context.exact }
   const candidate = { ...counts(context.candidate), checks: context.candidate }
   const ready = exact.failed === 0 && candidate.failed === 0 && candidate.missing === 0 && candidate.required > 0
-  candidate.status = !observe ? 'missing-capability' : candidate.failed > 0 ? 'failed' : 'verified'
+  if (!observe) candidate.status = 'missing-capability'
+  else if (candidate.failed > 0) candidate.status = 'failed'
+  else candidate.status = 'verified'
   return {
     schemaVersion: manifest.schemaVersion,
     scope: 'P0 authored checkpoints and exact incremental equivalence',

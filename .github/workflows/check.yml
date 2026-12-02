@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -15,6 +17,14 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: cd bench && bun install --frozen-lockfile
+      - name: Lint JavaScript and TypeScript
+        run: bun run lint
+      - name: Check unused code and dependencies
+        run: bun run check:unused
+      - name: Check copy-paste duplication
+        env:
+          JSCPD_BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: bun run check:duplicates
       - name: Install pinned WASI SDK
         run: |
           curl --fail --location --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz | tar -xz -C "$RUNNER_TEMP"

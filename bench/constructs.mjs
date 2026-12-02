@@ -4,7 +4,7 @@
 import { decodeString } from 'micromark-util-decode-string'
 import { normalizeIdentifier } from 'micromark-util-normalize-identifier'
 const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r'
-export function trimRange(text, s, e) {
+function trimRange(text, s, e) {
   while (s < e && isSpace(text[s])) s++
   while (e > s && isSpace(text[e - 1])) e--
   return [s, e]
@@ -13,12 +13,6 @@ const item = (text, kind, s, e, extra) => {
   const [a, b] = trimRange(text, s, e)
   return extra === undefined ? `${kind}@${a}-${b}` : `${kind}@${a}-${b}:${extra}`
 }
-
-// Kinds compared for the spec pass rate. `tight` is reported separately.
-export const KINDS = [
-  'p', 'h', 'hr', 'code', 'bq', 'list', 'li', 'task', 'hblock', 'def', 'table',
-  'em', 'strong', 'del', 'cspan', 'a', 'img', 'htag', 'br', 'math', 'imath',
-]
 
 /* ---------------- micromark / mdast ---------------- */
 const FLOW_PARENTS = new Set(['root', 'blockquote', 'listItem', 'footnoteDefinition'])
@@ -69,116 +63,14 @@ function fixTaskPositions(list) {
   return list.map((entry) => (entry.startsWith('task@') ? entry.replace(/@\d+-\d+/, '') : entry))
 }
 
-/* ---------------- tree-sitter ---------------- */
-const TS_BLOCK = {
-  paragraph: 'p', thematic_break: 'hr', block_quote: 'bq', list_item: 'li', html_block: 'hblock',
-  link_reference_definition: 'def', fenced_code_block: 'code', indented_code_block: 'code',
-}
-const TS_INLINE = {
-  emphasis: 'em', strong_emphasis: 'strong', strikethrough: 'del', code_span: 'cspan',
-  inline_link: 'a', full_reference_link: 'a', collapsed_reference_link: 'a', shortcut_link: 'a',
-  uri_autolink: 'a', email_autolink: 'a', image: 'img', html_tag: 'htag', hard_line_break: 'br',
-  latex_block: 'imath',
-}
 // Tree-sitter block nodes end after the next line's `> ` continuation; drop that tail.
 const tsItem = (text, kind, s, e, extra) => {
   const tail = /\n[ \t>]*$/.exec(text.slice(s, e))
   return item(text, kind, s, tail ? e - tail[0].length : e, extra)
 }
-export function fromTreeSitter(text, block, inlines, { refcheck = false } = {}) {
-  const out = []
-  const defs = new Set()
-  const refs = []
-  const walk = (node, fn) => {
-    fn(node)
-    for (const child of node.namedChildren) walk(child, fn)
-  }
-  walk(block.rootNode, (node) => {
-    const t = node.type
-    const s = node.startIndex, e = node.endIndex
-    const item = tsItem
-    if (t === 'paragraph' && node.parent?.type === 'setext_heading') return
-    if (t === 'link_reference_definition') {
-      const label = node.namedChildren.find((c) => c.type === 'link_label')
-      if (label) defs.add(normalizeIdentifier(text.slice(label.startIndex + 1, label.endIndex - 1)))
-    }
-    if (t === 'atx_heading') {
-      const marker = node.namedChildren.find((c) => c.type.startsWith('atx_h'))
-      out.push(item(text, 'h', s, e, Number(marker.type[5])))
-      return
-    }
-    if (t === 'setext_heading') {
-      const u = node.namedChildren.find((c) => c.type.startsWith('setext_h'))
-      out.push(item(text, 'h', s, e, u.type === 'setext_h1_underline' ? 1 : 2))
-      return
-    }
-    if (t === 'list') {
-      const marker = node.namedChildren[0]?.namedChildren[0]?.type ?? ''
-      out.push(item(text, 'list', s, e, /dot|paren/.test(marker) ? 'ol' : 'ul'))
-      return
-    }
-    if (t === 'list_item') {
-      out.push(item(text, 'li', s, e))
-      const task = node.namedChildren.find((c) => c.type.startsWith('task_list_marker'))
-      if (task) out.push(`task:${task.type.endsWith('checked') && !task.type.endsWith('unchecked') ? 'x' : ' '}`)
-      return
-    }
-    if (t === 'fenced_code_block') {
-      const info = node.namedChildren.find((c) => c.type === 'info_string')
-      const lang = info?.namedChildren.find((c) => c.type === 'language')
-      out.push(item(text, 'code', s, e, lang ? decodeString(text.slice(lang.startIndex, lang.endIndex)) : ''))
-      return
-    }
-    if (t === 'pipe_table') {
-      const row = node.namedChildren.find((c) => c.type === 'pipe_table_delimiter_row')
-      const aligns = (row?.namedChildren ?? []).filter((c) => c.type === 'pipe_table_delimiter_cell').map((cell) => {
-        const left = cell.namedChildren.some((c) => c.type === 'pipe_table_align_left')
-        const right = cell.namedChildren.some((c) => c.type === 'pipe_table_align_right')
-        if (left && right) return 'center'
-        if (left) return 'left'
-        if (right) return 'right'
-        return '-'
-      })
-      out.push(item(text, 'table', s, e, aligns.join(',')))
-      return
-    }
-    const kind = TS_BLOCK[t]
-    if (kind === 'code') out.push(item(text, 'code', s, e, ''))
-    else if (kind) out.push(item(text, kind, s, e))
-  })
-  for (const tree of inlines) {
-    walk(tree.rootNode, (node) => {
-      const kind = TS_INLINE[node.type]
-      if (!kind) return
-      // `~~a~~` arrives as a strikethrough wrapping a strikethrough one character in; count it once.
-      if (kind === 'del' && node.parent?.type === 'strikethrough' && node.parent.startIndex === node.startIndex - 1 && node.parent.endIndex === node.endIndex + 1) return
-      const entry = item(text, kind, node.startIndex, node.endIndex)
-      out.push(entry)
-      const label = tsRefLabel(text, node)
-      if (label !== null) refs.push([entry, label])
-    })
-  }
-  return finish(out, refcheck ? refs.filter(([, l]) => !defs.has(l)).map(([e]) => e) : [])
-}
-function tsRefLabel(text, node) {
-  const t = node.type
-  if (t === 'image') {
-    // `![a](b)` has a destination; `![a]`, `![a][]`, `![a][b]` do not.
-    if (node.namedChildren.some((c) => c.type === 'link_destination') || text.slice(node.startIndex, node.endIndex).endsWith(')')) return null
-    const label = node.namedChildren.find((c) => c.type === 'link_label')
-    const desc = node.namedChildren.find((c) => c.type === 'image_description')
-    const src = label ?? desc
-    if (!src) return null
-    return normalizeIdentifier(text.slice(src.startIndex, src.endIndex).replace(/^\[|\]$/g, ''))
-  }
-  if (t !== 'shortcut_link' && t !== 'collapsed_reference_link' && t !== 'full_reference_link') return null
-  const label = node.namedChildren.find((c) => c.type === 'link_label')
-  const src = label ?? node.namedChildren.find((c) => c.type === 'link_text')
-  if (!src) return null
-  return normalizeIdentifier(text.slice(src.startIndex, src.endIndex).replace(/^\[|\]$/g, ''))
-}
+
 // Drop unresolved references and anything inside an image description (alt text is plain).
-export function finish(out, dropped) {
+function finish(out, dropped) {
   const drop = new Set(dropped)
   const images = out.filter((e) => e.startsWith('img@')).map((e) => e.slice(4).split(/[-:]/).map(Number))
   return out.filter((e) => {
@@ -203,7 +95,6 @@ export function fromLezer(text, tree, { refcheck = false } = {}) {
   const defs = new Set()
   const refs = []
   const cursor = tree.cursor()
-  const parentNames = []
   do {
     const name = cursor.name
     const s = cursor.from, e = cursor.to
@@ -239,17 +130,20 @@ export function fromLezer(text, tree, { refcheck = false } = {}) {
     else if (LZ[name]) {
       const entry = item(text, LZ[name], s, e)
       out.push(entry)
-      if (name === 'LinkReference') {
-        const label = cursor.node.getChild('LinkLabel')
-        if (label) defs.add(normalizeIdentifier(text.slice(label.from + 1, label.to - 1)))
-      }
-      if (name === 'Link' || name === 'Image') {
-        const label = lezerRefLabel(text, cursor.node)
-        if (label !== null) refs.push([entry, label])
-      }
+      recordLezerReference(name, text, cursor, entry, defs, refs)
     }
   } while (cursor.next())
   return finish(out, refcheck ? refs.filter(([, l]) => !defs.has(l)).map(([e]) => e) : [])
+}
+function recordLezerReference(name, text, cursor, entry, defs, refs) {
+  if (name === 'LinkReference') {
+    const label = cursor.node.getChild('LinkLabel')
+    if (label) defs.add(normalizeIdentifier(text.slice(label.from + 1, label.to - 1)))
+    return
+  }
+  if (name !== 'Link' && name !== 'Image') return
+  const label = lezerRefLabel(text, cursor.node)
+  if (label !== null) refs.push([entry, label])
 }
 function lezerRefLabel(text, node) {
   if (node.getChild('URL') || text.slice(node.from, node.to).endsWith(')')) return null
@@ -285,18 +179,20 @@ function diff(a, b) {
 /* ---------------- tree-sitter-md records ---------------- */
 const TSMD = { 1: 'p', 3: 'hr', 5: 'bq', 7: 'li', 9: 'hblock', 10: 'def', 12: 'em', 13: 'strong', 14: 'del', 15: 'cspan', 16: 'a', 17: 'img', 18: 'htag', 19: 'br' }
 const ALIGN = ['-', 'left', 'center', 'right']
+function fencedCodeLang(text, r, startIndex, endOffset) {
+  for (let j = startIndex; j < r.length && r[j] < endOffset; j += 4) {
+    if (r[j + 2] !== 36) continue
+    return decodeString(text.slice(r[j], r[j + 1]).trim().split(/[ \t]/)[0])
+  }
+  return ''
+}
 export function fromTsmd(text, r) {
   const out = []
   for (let i = 0; i < r.length; i += 4) {
     const s = r[i], e = r[i + 1], k = r[i + 2], x = r[i + 3]
     if (k === 2) out.push(tsItem(text, 'h', s, e, x))
     else if (k === 4) {
-      let lang = ''
-      if (x === 1) for (let j = i + 4; j < r.length && r[j] < e; j += 4) {
-        if (r[j + 2] !== 36) continue
-        lang = decodeString(text.slice(r[j], r[j + 1]).trim().split(/[ \t]/)[0])
-        break
-      }
+      const lang = x === 1 ? fencedCodeLang(text, r, i + 4, e) : ''
       out.push(tsItem(text, 'code', s, e, lang))
     } else if (k === 6) out.push(tsItem(text, 'list', s, e, x ? 'ol' : 'ul'))
     else if (k === 8) out.push(`task:${x ? 'x' : ' '}`)

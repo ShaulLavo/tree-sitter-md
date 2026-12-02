@@ -1,39 +1,12 @@
 // Included directly so the test can drive the static multi-segment path.
 #include "../src/leaf.c"
+#include "buffer.h"
+#include "utf8.h"
 #include <assert.h>
 #include <stdio.h>
-// Scalar baseline is the independent mapping oracle.
-static void slow_character(Leaf *l, uint32_t c, uint32_t a, uint32_t b) {
-  uint8_t bytes[4];
-  int n = 1;
-  if (c < 0x80)
-    bytes[0] = c;
-  else if (c < 0x800) {
-    n = 2;
-    bytes[0] = 0xc0 | (c >> 6);
-    bytes[1] = 0x80 | (c & 63);
-  } else if (c < 0x10000) {
-    n = 3;
-    bytes[0] = 0xe0 | (c >> 12);
-    bytes[1] = 0x80 | ((c >> 6) & 63);
-    bytes[2] = 0x80 | (c & 63);
-  } else {
-    n = 4;
-    bytes[0] = 0xf0 | (c >> 18);
-    bytes[1] = 0x80 | ((c >> 12) & 63);
-    bytes[2] = 0x80 | ((c >> 6) & 63);
-    bytes[3] = 0x80 | (c & 63);
-  }
-  reserve((void **)&l->text, &l->cap, l->n + n + 1, 1);
-  memcpy(l->text + l->n, bytes, n);
-  l->n += n;
-  l->text[l->n] = 0;
-  for (int i = 0; i < n; i++) {
-    word(&l->starts, a);
-    word(&l->ends, b);
-  }
-}
+// Scalar baseline uses cmark's independent UTF-8 encoder as the mapping oracle.
 static void slow_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
+  cmark_strbuf buf = CMARK_BUF_INIT(cmark_get_default_mem_allocator());
   while (a < b) {
     uint32_t c = text_at(d, a), n = 1;
     if (*line_start && (c == ' ' || c == '\t')) {
@@ -50,11 +23,22 @@ static void slow_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
       c = 0xfffd;
     if (!c)
       c = 0xfffd;
-    slow_character(&d->leaf, c, a, a + n);
+    cmark_strbuf_clear(&buf);
+    cmark_utf8proc_encode_char((int32_t)c, &buf);
+    Leaf *l = &d->leaf;
+    reserve((void **)&l->text, &l->cap, l->n + (uint32_t)buf.size + 1, 1);
+    memcpy(l->text + l->n, buf.ptr, (size_t)buf.size);
+    l->n += (uint32_t)buf.size;
+    l->text[l->n] = 0;
+    for (bufsize_t i = 0; i < buf.size; i++) {
+      word(&l->starts, a);
+      word(&l->ends, a + n);
+    }
     a += n;
     if (c == '\n')
       *line_start = true;
   }
+  cmark_strbuf_free(&buf);
 }
 static void free_leaf(Leaf *l) {
   free(l->text);
