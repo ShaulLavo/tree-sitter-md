@@ -133,5 +133,8 @@ test('qualification CLI preserves denominators, artifact identity, and incomplet
   assert.match(output.artifacts.runtimePin, /^github:ShaulLavo\/tree-sitter-x#[a-f0-9]{40}$/u)
   for (const hash of Object.values(output.artifacts.wasm)) assert.match(hash, /^[a-f0-9]{64}$/u)
   const failures = output.exact.failed + output.candidate.failed
-  assert.equal(result.status, failures > 0 ? 1 : output.candidate.missing > 0 ? 2 : 0)
+  let expectedStatus = 0
+  if (failures > 0) expectedStatus = 1
+  else if (output.candidate.missing > 0) expectedStatus = 2
+  assert.equal(result.status, expectedStatus)
 })

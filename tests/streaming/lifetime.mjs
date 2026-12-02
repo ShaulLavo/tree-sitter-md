@@ -1,6 +1,6 @@
 const options = { gfm: true, cjk: true, math: true }
 
-export const lifetimeFixtures = [
+const lifetimeFixtures = [
   { id: 'ordinary', source: 'ordinary 😀 prose', suffix: ' continued' },
   { id: 'nested-delimiters', source: '**outside *inside', suffix: '* outside**' },
   { id: 'pending-link', source: '[label](https://exa', suffix: 'mple.test/path)' },

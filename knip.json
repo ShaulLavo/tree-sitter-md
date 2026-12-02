@@ -1,0 +1,63 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignore": [
+    "bench/web/lezer.min.js"
+  ],
+  "ignoreBinaries": [
+    "tree-sitter",
+    "clang"
+  ],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "js/*.d.ts",
+        "scripts/check-repository.mjs",
+        "scripts/generate-inline-categories.mjs",
+        "scripts/snapshot-repositories.mjs",
+        "scripts/summarize.mjs",
+        "tests/*.mjs",
+        "!tests/semantic-html.mjs",
+        "!tests/semantic-validator.mjs",
+        "tests/*.test.ts",
+        "tests/semantic-html.d.mts",
+        "tests/types/presentation.ts",
+        "tests/browser/semantics.js",
+        "tests/package/{browser,node}.mjs",
+        "experiments/perf-next/*.mjs"
+      ],
+      "project": [
+        "js/**/*.{js,d.ts}",
+        "scripts/**/*.mjs",
+        "tests/**/*.{mjs,ts,js,d.mts}",
+        "experiments/**/*.mjs"
+      ],
+      "ignoreDependencies": [
+        "commonmark-spec",
+        "mdast-util-from-markdown",
+        "mdast-util-gfm",
+        "micromark-extension-gfm"
+      ]
+    },
+    "bench": {
+      "entry": [
+        "chromium.mjs",
+        "corpus.mjs",
+        "cursor-seek.mjs",
+        "fuzz.mjs",
+        "keystroke.mjs",
+        "memory-case.mjs",
+        "memory.mjs",
+        "preparation.mjs",
+        "spec.mjs",
+        "web/preparation.js"
+      ],
+      "project": [
+        "*.mjs",
+        "web/*.js"
+      ],
+      "ignoreUnresolved": [
+        "/js/index.js"
+      ]
+    }
+  }
+}

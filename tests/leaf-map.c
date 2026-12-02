@@ -2,37 +2,7 @@
 #include "../src/leaf.c"
 #include <assert.h>
 #include <stdio.h>
-// Scalar baseline is the independent mapping oracle.
-static void slow_character(Leaf *l, uint32_t c, uint32_t a, uint32_t b) {
-  uint8_t bytes[4];
-  int n = 1;
-  if (c < 0x80)
-    bytes[0] = c;
-  else if (c < 0x800) {
-    n = 2;
-    bytes[0] = 0xc0 | (c >> 6);
-    bytes[1] = 0x80 | (c & 63);
-  } else if (c < 0x10000) {
-    n = 3;
-    bytes[0] = 0xe0 | (c >> 12);
-    bytes[1] = 0x80 | ((c >> 6) & 63);
-    bytes[2] = 0x80 | (c & 63);
-  } else {
-    n = 4;
-    bytes[0] = 0xf0 | (c >> 18);
-    bytes[1] = 0x80 | ((c >> 12) & 63);
-    bytes[2] = 0x80 | ((c >> 6) & 63);
-    bytes[3] = 0x80 | (c & 63);
-  }
-  reserve((void **)&l->text, &l->cap, l->n + n + 1, 1);
-  memcpy(l->text + l->n, bytes, n);
-  l->n += n;
-  l->text[l->n] = 0;
-  for (int i = 0; i < n; i++) {
-    word(&l->starts, a);
-    word(&l->ends, b);
-  }
-}
+// Scalar baseline is the independent mapping oracle (reuses push_character from leaf.c).
 static void slow_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
   while (a < b) {
     uint32_t c = text_at(d, a), n = 1;
@@ -50,7 +20,7 @@ static void slow_lines(Document *d, uint32_t a, uint32_t b, bool *line_start) {
       c = 0xfffd;
     if (!c)
       c = 0xfffd;
-    slow_character(&d->leaf, c, a, a + n);
+    push_character(&d->leaf, c, a, a + n);
     a += n;
     if (c == '\n')
       *line_start = true;

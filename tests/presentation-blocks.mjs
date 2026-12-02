@@ -1,23 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { init, MarkdownDocument } from '../js/index.js'
+import { descendants, node, observation, options, range, text } from './helpers/presentation-tree.mjs'
 
 await init({ math: true })
 
-const options = { gfm: true, cjk: true, math: true }
-const range = (start, end) => ({ start, end })
-const node = (type, start, end, fields = {}) => ({ type, range: range(start, end), ...fields })
-const text = (value, start, end) => node('text', start, end, { value })
 const paragraph = (start, end, children) => node('paragraph', start, end, { children })
-
-function descendants(current, type) {
-  const children = current.children ?? current.items ?? current.rows ?? current.cells ?? []
-  return (current.type === type ? [current] : []).concat(children.flatMap(child => descendants(child, type)))
-}
-
-function observation(result) {
-  return { root: result.root, provisional: result.provisional, suppressed: result.suppressed, references: result.references }
-}
 
 function read(document, source, input = 'open') {
   const result = document.presentation({ input })

@@ -4,9 +4,14 @@ const pw = process.env.PLAYWRIGHT ?? '/work/projects/platform/node_modules/.bun/
 const { chromium } = await import(pw)
 const root = new URL('..', import.meta.url).pathname
 const types = { wasm: 'application/wasm', js: 'text/javascript', md: 'text/plain', html: 'text/html' }
+function resolveRequestFile(path) {
+  if (path === '/') return 'bench/web/index.html'
+  if (path.startsWith('/docs/')) return 'bench' + path
+  return path.slice(1)
+}
 const server = Bun.serve({ port: 0, async fetch(req) {
   const path = new URL(req.url).pathname
-  const file = path === '/' ? 'bench/web/index.html' : path.startsWith('/docs/') ? 'bench' + path : path.slice(1)
+  const file = resolveRequestFile(path)
   return new Response(Bun.file(root + file), { headers: { 'cache-control': 'no-store', 'content-type': types[path.split('.').pop()] ?? 'text/html' } })
 } })
 const browser = await chromium.launch()

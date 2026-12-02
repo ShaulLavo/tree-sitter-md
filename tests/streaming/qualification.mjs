@@ -43,7 +43,7 @@ function snapshotValue(snapshot) {
   return value
 }
 
-export function compareSnapshots(actual, expected, { source, input, exact }) {
+function compareSnapshots(actual, expected, { source, input, exact }) {
   equal(actual.source, source, 'presentation source differs from supplied UTF-16 source')
   equal(actual.input, input, 'presentation input mode differs from request')
   equal(actual.revision, exact.revision, 'presentation revision differs within its document')

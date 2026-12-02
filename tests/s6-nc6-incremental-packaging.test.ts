@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import { init, initMath, Kind, MarkdownDocument } from '../js/index.js'
+import { init, MarkdownDocument } from '../js/index.js'
 
 await init({ math: true })
 

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 
 export const SCHEDULE_SEEDS = [0x12345678, 0x9e3779b9, 0x243f6a88, 0xb7e15162, 0xdeadbeef, 0x10203040, 0x6a09e667, 0xbb67ae85]
-export const CORPUS_OPTIONS = { gfm: true, cjk: true, math: true }
+const CORPUS_OPTIONS = { gfm: true, cjk: true, math: true }
 
 const CHAT = [
   [0, '1c81d2301ce491f3fcfef4d5fbabb5910ef3e263d518eb5ddb036ac5343f7840', 'short ordinary prose'],

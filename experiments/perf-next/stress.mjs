@@ -2,25 +2,11 @@ import assert from 'node:assert/strict';
 import {isDeepStrictEqual} from 'node:util';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {fixtures,methods} from '../../tests/helpers/incremental-fixtures.mjs';
 const paths=process.argv.slice(2).map(p=>resolve(p));
 assert.equal(paths.length,2,'baseline and candidate paths required');
 const [base,candidate]=await Promise.all(paths.map(p=>import(pathToFileURL(p+'/js/index.js'))));
 await base.init();await candidate.init();
-const methods=['decorations','highlights','folds','injections'];
-const fixtures=[
- 'text **bold** [unknown] and [known]\n\n[known]: /one\n\n[KNOWN]: /two\n\nTail\n',
- '> [ref]\n>\n> [ref]: /one\n\nTail\n',
- '- [ref]\n\n  [ref]: /one\n\nTail\n',
- '| alpha | beta |\n| :--- | ---: |\n| **bold** | [x](y) |\n| a\\|b | `x|y` |\n',
- '> | alpha | beta |\n> | --- | --- |\n> | **bold** | [x](y) |\n',
- '# Hébrew עברית Русский 中文 😀\n\n**a😀é** [ref]\n\n[ref]: /x\n\nzero\0lone\ud800end\udfff\n',
- 'a\r\nb\r\n\r\n>  leading\tspaces\r\n>\t**bold**\r\n',
- '```js\nconst a = 1;\n```\n\n[ref]\n\n[ref]: /x\n',
- 'plain '.repeat(2048)+'*em* é😀\0\ud800 end\n',
- '> first **bold**\n'+'>   continuation [ref]\n'.repeat(128)+'\n[ref]: /ok\n',
- '| A | B |\n| - | - |\n'+'| plain **bold** | [x](y) |\n'.repeat(256),
- '[missing] [key] **text**\n\n'+Array.from({length:256},(_,i)=>`[ref${i}]: /path/${i}\n\n`).join('')+'[key]: /one\n\n[key]: /two\n',
-];
 let comparisons=0,edits=0;
 const baselineDivergences=[];
 function check(a,b,f,g,text,tag){
@@ -41,7 +27,7 @@ function check(a,b,f,g,text,tag){
  assert.equal(a.lineCount,b.lineCount);assert.equal(b.lineCount,f.lineCount);comparisons+=2;
  for(const row of [0,1,Math.floor(b.lineCount/2),b.lineCount]){assert.equal(a.rowStart(row),b.rowStart(row));assert.equal(b.rowStart(row),f.rowStart(row));comparisons+=2;}
 }
-for(const gfm of [false,true])for(let fi=0;fi<fixtures.length;fi++){
+function stressFixture(gfm,fi){
  const a=new base.MarkdownDocument({gfm}),b=new candidate.MarkdownDocument({gfm}),f=new candidate.MarkdownDocument({gfm}),g=new base.MarkdownDocument({gfm});
  let text=fixtures[fi],seed=4567+fi;
  try{
@@ -60,4 +46,5 @@ for(const gfm of [false,true])for(let fi=0;fi<fixtures.length;fi++){
   }
  }finally{a.dispose();b.dispose();f.dispose();g.dispose();}
 }
+for(const gfm of [false,true])for(let fi=0;fi<fixtures.length;fi++)stressFixture(gfm,fi);
 console.log(JSON.stringify({fixtures:fixtures.length,gfmModes:2,edits,comparisons,newRegressions:0,baselineFreshDivergences:baselineDivergences.length,baselineDivergences}));

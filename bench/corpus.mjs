@@ -21,6 +21,14 @@ const doc = new MarkdownDocument({ gfm: true })
 const stats = {}
 const samples = {}
 const frontmatter = (d) => /^(---|\+\+\+)\n/.test(d.text)
+function recordDiffs(d, name, s, list, key) {
+  for (const m of list) {
+    const k = m.split(/[@:]/)[0]
+    s[key][k] = (s[key][k] ?? 0) + 1
+    const bucket = (samples[`${name}-${k}-${key}`] ??= [])
+    if (bucket.length < 12) bucket.push(sample(d, m))
+  }
+}
 for (const d of docs) {
   const expected = fromMdast(d.text, fromMarkdown(d.text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }))
   doc.setText(d.text)
@@ -33,14 +41,8 @@ for (const d of docs) {
     if (c.pass) s.pass++
     else if (frontmatter(d)) s.frontmatterDocs++
     s.expected += expected.filter((x) => !ignore.has(x.split(/[@:]/)[0])).length
-    for (const [list, key] of [[c.missing, 'missing'], [c.extra, 'extra']]) {
-      for (const m of list) {
-        const k = m.split(/[@:]/)[0]
-        s[key][k] = (s[key][k] ?? 0) + 1
-        const bucket = (samples[`${name}-${k}-${key}`] ??= [])
-        if (bucket.length < 12) bucket.push(sample(d, m))
-      }
-    }
+    recordDiffs(d, name, s, c.missing, 'missing')
+    recordDiffs(d, name, s, c.extra, 'extra')
   }
 }
 function sample(d, entry) {
