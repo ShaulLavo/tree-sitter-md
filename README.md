@@ -5,7 +5,7 @@ Markdown for editors and chat UIs on tree-sitter-x, with a block grammar and a C
 Requires Node 24 or later, or Bun 1.4.4. Install the tree-sitter-x host alongside it:
 
 ```sh
-npm install github:ShaulLavo/tree-sitter-md#main web-tree-sitter@github:ShaulLavo/tree-sitter-x#d4c988a02313fef32a307f8f254ab7a1dba18515
+npm install github:ShaulLavo/tree-sitter-md#main web-tree-sitter@github:ShaulLavo/tree-sitter-x#41e3eaf4bb33cadfeb31defd7734681c238a4d1b
 ```
 
 ```ts
