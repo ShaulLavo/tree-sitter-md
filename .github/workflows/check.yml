@@ -78,6 +78,14 @@ jobs:
       - name: Build both wasm modules
         shell: bash
         run: .github/scripts/record-gate.sh build "wasm modules built" -- bun run build
+      - name: Measure artifact sizes
+        shell: bash
+        run: |
+          node_modules/.bin/standards size measure --gzip --step-summary \
+            tree-sitter-md.wasm \
+            tree-sitter-markdown.wasm \
+            tree-sitter-markdown-math.wasm \
+            js/index.js
       - name: Check JavaScript and incremental regressions
         shell: bash
         run: .github/scripts/record-gate.sh test "JS and incremental regressions passed" -- npm test
