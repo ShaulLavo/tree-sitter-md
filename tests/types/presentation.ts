@@ -1,8 +1,17 @@
-import { init, initMath, MarkdownDocument } from '../../js/index.js'
-import type {
-  DocumentStats, LinkTarget, TextSplice,
-  PresentationBlock, PresentationInline, PresentationInput, PresentationRoot,
-  PresentationSnapshot, SemanticInline, SemanticRoot,
+import {
+  init,
+  initMath,
+  MarkdownDocument,
+  type DocumentStats,
+  type LinkTarget,
+  type TextSplice,
+  type PresentationBlock,
+  type PresentationInline,
+  type PresentationInput,
+  type PresentationRoot,
+  type PresentationSnapshot,
+  type SemanticInline,
+  type SemanticRoot,
 } from '../../js/index.js'
 
 const range = { start: 0, end: 5 }

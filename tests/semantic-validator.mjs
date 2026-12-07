@@ -156,11 +156,11 @@ function pathChild(node, field, index) {
   if (!Array.isArray(node[field]) || !Number.isSafeInteger(index) || index < 0 || index >= node[field].length) invalid()
   return node[field][index]
 }
-function suppressed(entry, root, length) {
+function suppressed(entry, _root, length) {
   range(entry, length); reason(entry)
   if (entry.range.start === entry.range.end) invalid()
 }
-function reference(entry, root, length) {
+function reference(entry, _root, length) {
   range(entry, length); field(entry, 'identifier', 'string')
   if (!['link', 'footnote'].includes(entry.kind)) invalid()
   if (!['resolved', 'unresolved'].includes(entry.resolution)) invalid()

@@ -1,12 +1,11 @@
 {
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "oxc"],
-  "categories": {
-    "correctness": "error"
-  },
+  "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
+  "extends": ["./node_modules/@shaulavo/standards/config/oxlint/base.json"],
   "ignorePatterns": [
     "**/node_modules/**",
-    "bench/web/lezer.min.js",
+    "**/*.min.js",
+    "**/*.min.mjs",
+    "**/*.min.cjs",
     "grammar/src/tree_sitter/**",
     "grammar/math/src/tree_sitter/**",
     "target/**",
@@ -14,19 +13,25 @@
   ],
   "rules": {
     "max-depth": ["error", 3],
-    "no-else-return": "error",
-    "no-nested-ternary": "error",
     "no-unused-vars": [
       "error",
       {
+        "args": "all",
         "argsIgnorePattern": "^_",
         "varsIgnorePattern": "^_",
+        "caughtErrors": "all",
         "caughtErrorsIgnorePattern": "^_",
         "ignoreRestSiblings": true
       }
     ]
   },
   "overrides": [
+    {
+      "files": ["js/index.js"],
+      "rules": {
+        "unicorn/no-new-array": "off"
+      }
+    },
     {
       "files": ["tests/types/**/*.ts"],
       "rules": {

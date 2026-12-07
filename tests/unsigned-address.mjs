@@ -30,7 +30,7 @@ test('Wasm i32 pointers above 2 GiB are unsigned byte offsets', async t => {
       tsmd_injections: () => 4,
       tsmd_semantics: () => encoded.length,
       tsmd_source: () => input | 0,
-      tsmd_presentation: (handle, ended) => {
+      tsmd_presentation: (_handle, ended) => {
         const span = { start: 0, end: 2 }
         const value = { input: ended ? 'ended' : 'open', provisional: [], suppressed: [], references: [],
           root: { type: 'root', range: span, children: [{ type: 'paragraph', range: span,

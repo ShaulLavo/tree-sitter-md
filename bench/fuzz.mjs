@@ -35,7 +35,7 @@ for (let i = 0; i < edits; i++) {
     let k = 0
     while (k < Math.min(a.length, b.length) && a[k] === b[k]) k++
     k -= k % 4
-    console.log(`edit ${i}: differs at record ${k / 4}: incremental ${[...a.slice(k, k + 8)]} fresh ${[...b.slice(k, k + 8)]} ${JSON.stringify(text.slice(Math.max(0, b[k] - 40), b[k] + 60))}`)
+    console.log(`edit ${i}: differs at record ${k / 4}: incremental ${a.slice(k, k + 8)} fresh ${b.slice(k, k + 8)} ${JSON.stringify(text.slice(Math.max(0, b[k] - 40), b[k] + 60))}`)
   }
   doc.setText(text)
 }
