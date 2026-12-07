@@ -152,6 +152,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      id-token: write
       pull-requests: write
     steps:
       - uses: actions/checkout@v4
@@ -181,6 +182,8 @@ jobs:
           IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
           STANDARDS_REPORT_DIR: ${{ runner.temp }}/standards-report
+          STANDARDS_INGEST_URL: ${{ vars.STANDARDS_INGEST_URL }}
+          STANDARDS_REPORT_SOURCE: workflow-rollup
         run: |
           set -euo pipefail
           if [ ! -x node_modules/.bin/standards ]; then

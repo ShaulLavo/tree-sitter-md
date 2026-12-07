@@ -232,7 +232,7 @@
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.1.1", "", {}, "sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA=="],
 
-    "@shaulavo/standards": ["@shaulavo/standards@0.2.4", "", { "dependencies": { "@tsconfig/bun": "1.0.12", "@tsconfig/node24": "24.0.6", "jscpd": "5.4.3", "knip": "6.48.0", "oxc-parser": "0.161.0", "oxc-plugin-react-compiler": "0.2.0", "oxfmt": "0.81.0", "oxlint": "1.96.0", "publint": "0.3.25" }, "bin": { "standards": "dist/cli.js" } }, "sha512-9W6+ePuh17qWnT7QeQynInFicm/eycE0M0ZPmEcUwg7YG5gi05QwGW3yVRVYzCdBpLp1knx0oIaOJsZjF2+Lxg=="],
+    "@shaulavo/standards": ["@shaulavo/standards@0.2.5", "", { "dependencies": { "@tsconfig/bun": "1.0.12", "@tsconfig/node24": "24.0.6", "jscpd": "5.4.3", "knip": "6.48.0", "oxc-parser": "0.161.0", "oxc-plugin-react-compiler": "0.2.0", "oxfmt": "0.81.0", "oxlint": "1.96.0", "publint": "0.3.25" }, "bin": { "standards": "dist/cli.js" } }, "sha512-z0BWOPKkVBPi97r1sgGY4aKWGEqJycXsHe3eDxJpX91UMalIVd2o7VTVEkt8JxatE4slKbxf6u/VFEjsmEqxfg=="],
 
     "@tsconfig/bun": ["@tsconfig/bun@1.0.12", "", {}, "sha512-/7sosWfGyWpPtJGwQtTcq8piOWZF8Xjy57lx//8MGBdn5a03Q6qcDTcZ9Zo3Qv3Ui764mp1HZiMlL+RYU6WarA=="],
 
@@ -492,7 +492,7 @@
 
     "tinypool": ["tinypool@2.2.0", "", {}, "sha512-jBrmx4lYmaC9k/mgPbylxs7kBUxHtD8256up+HjLaDFfXScKJQyil+SWXSvhAtT7XHo+yTVlpB81PGmHP8oLSQ=="],
 
-    "tree-sitter-md": ["tree-sitter-md@file:..", { "devDependencies": { "@shaulavo/standards": "0.2.4", "playwright": "1.63.0", "typescript": "7.0.2", "vite": "8.3.1", "web-tree-sitter": "github:ShaulLavo/tree-sitter-x#41e3eaf4bb33cadfeb31defd7734681c238a4d1b" }, "peerDependencies": { "web-tree-sitter": "^0.28.1" } }],
+    "tree-sitter-md": ["tree-sitter-md@file:..", { "devDependencies": { "@shaulavo/standards": "0.2.5", "playwright": "1.63.0", "typescript": "7.0.2", "vite": "8.3.1", "web-tree-sitter": "github:ShaulLavo/tree-sitter-x#41e3eaf4bb33cadfeb31defd7734681c238a4d1b" }, "peerDependencies": { "web-tree-sitter": "^0.28.1" } }],
 
     "tslib": ["tslib@2.9.1", "", {}, "sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA=="],
 
