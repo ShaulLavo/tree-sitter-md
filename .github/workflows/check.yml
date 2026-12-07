@@ -1,5 +1,14 @@
 name: Parser release gates
-on: [push, pull_request, workflow_dispatch]
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:
@@ -81,6 +90,7 @@ jobs:
           repository: ShaulLavo/tree-sitter-x
           ref: 5c7a2916cdfa93f107833ddaa67688ec16d88a7d
           path: target/tree-sitter-x
+          persist-credentials: false
       - name: Check native ASan and UBSan
         run: TREE_SITTER_LIB="$PWD/target/tree-sitter-x/lib" bun run test:native
       - run: bunx playwright install --with-deps chromium
@@ -90,6 +100,7 @@ jobs:
         run: bun run test:package
       - name: Publish CI report
         if: always()
+        timeout-minutes: 5
         shell: bash
         env:
           JOB_STATUS: ${{ job.status }}
@@ -98,7 +109,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -x node_modules/.bin/standards ]; then
-            if ! node_modules/.bin/standards report --status "$JOB_STATUS" --comment; then
+            args=(report --status "$JOB_STATUS")
+            if [ "$JOB_STATUS" != "cancelled" ]; then
+              args+=(--comment)
+            fi
+            if ! node_modules/.bin/standards "${args[@]}"; then
               echo "::warning::standards report exited non-zero; skipping CI summary report."
             fi
           fi
