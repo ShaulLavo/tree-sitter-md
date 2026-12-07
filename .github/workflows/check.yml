@@ -30,17 +30,14 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: cd bench && bun install --frozen-lockfile
+      - name: Initialize CI report directory
+        shell: bash
+        run: echo "STANDARDS_REPORT_DIR=$RUNNER_TEMP/standards-report" >> "$GITHUB_ENV"
       - name: Lint JavaScript and TypeScript
-        env:
-          STANDARDS_REPORT_DIR: ${{ runner.temp }}/standards-report
         run: bun run lint
       - name: Check unused code and dependencies
-        env:
-          STANDARDS_REPORT_DIR: ${{ runner.temp }}/standards-report
         run: bun run check:unused
       - name: Check copy-paste duplication
-        env:
-          STANDARDS_REPORT_DIR: ${{ runner.temp }}/standards-report
         run: bun run check:duplicates
       - name: Code quality
         id: codequality
@@ -48,7 +45,6 @@ jobs:
         env:
           PR_BASE_REF: ${{ github.base_ref }}
           PUSH_BASE_SHA: ${{ github.event.before }}
-          STANDARDS_REPORT_DIR: ${{ runner.temp }}/standards-report
         run: |
           set -euo pipefail
           args=(codequality --report-dir "$RUNNER_TEMP/codequality-report")
@@ -70,11 +66,26 @@ jobs:
           curl --fail --location --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz | tar -xz -C "$RUNNER_TEMP"
           echo "WASI_SDK=$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux" >> "$GITHUB_ENV"
       - name: Build both wasm modules
-        run: bun run build
+        shell: bash
+        run: .github/scripts/record-gate.sh build "wasm modules built" -- bun run build
       - name: Check JavaScript and incremental regressions
-        run: npm test
+        shell: bash
+        run: .github/scripts/record-gate.sh test "JS and incremental regressions passed" -- npm test
       - name: Record exhaustive streaming qualification
-        run: bun run streaming:qualification > streaming-qualification.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          start_ms=$(date +%s%3N)
+          err_log=$(mktemp "$RUNNER_TEMP/streaming-qualification.XXXXXX.err")
+          trap 'rm -f -- "$err_log"' EXIT
+          set +e
+          bun run streaming:qualification > streaming-qualification.json 2>"$err_log"
+          status=$?
+          set -e
+          if [ -s "$err_log" ]; then
+            cat "$err_log" >&2
+          fi
+          .github/scripts/record-gate.sh --record streaming-qualification "$status" "$start_ms" "streaming qualification passed" "$err_log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -82,9 +93,11 @@ jobs:
           path: streaming-qualification.json
           if-no-files-found: error
       - name: Check public presentation types
-        run: bun run test:types
+        shell: bash
+        run: .github/scripts/record-gate.sh typecheck "public presentation types clean" -- bun run test:types
       - name: Check spec, pinned repository and chat corpora, and fuzz controls
-        run: bun run check
+        shell: bash
+        run: .github/scripts/record-gate.sh gates "spec, corpora, and fuzz controls passed" -- bun run check
       - uses: actions/checkout@v4
         with:
           repository: ShaulLavo/tree-sitter-x
@@ -92,12 +105,15 @@ jobs:
           path: target/tree-sitter-x
           persist-credentials: false
       - name: Check native ASan and UBSan
-        run: TREE_SITTER_LIB="$PWD/target/tree-sitter-x/lib" bun run test:native
+        shell: bash
+        run: TREE_SITTER_LIB="$PWD/target/tree-sitter-x/lib" .github/scripts/record-gate.sh test:native "native ASan/UBSan tests passed" -- bun run test:native
       - run: bunx playwright install --with-deps chromium
       - name: Check semantics with resizable Wasm memory
-        run: bun run test:browser
+        shell: bash
+        run: .github/scripts/record-gate.sh test:browser "browser resizable Wasm memory tests passed" -- bun run test:browser
       - name: Check packed Node, Bun, and Vite browser consumers
-        run: bun run test:package
+        shell: bash
+        run: .github/scripts/record-gate.sh test:package "packed Node, Bun, and Vite consumers passed" -- bun run test:package
       - name: Publish CI report
         if: always()
         timeout-minutes: 5

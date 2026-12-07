@@ -1,0 +1,26 @@
+# Shared source scorecard. Complexity is reported, not a pass/fail threshold.
+languages = ["es", "rust", "go"]
+exclude = [
+  "**/node_modules/**",
+  "**/dist/**",
+  "**/build/**",
+  "**/target/**",
+  "**/.build/**",
+  "**/.turbo/**",
+  "**/.next/**",
+  "**/.astro/**",
+  "**/.wrangler/**",
+  "**/.git/**",
+  "**/coverage/**",
+  "**/vendor/**",
+  "**/third-party/**",
+  "**/generated/**",
+  "**/*.min.js",
+  "**/*.min.mjs",
+  "**/*.min.cjs",
+  "bench/**",
+  "experiments/**",
+  "grammar/src/**",
+  "grammar/math/src/**",
+  "tests/fixtures/**",
+]

@@ -3,7 +3,9 @@
   "extends": ["./node_modules/@shaulavo/standards/config/oxlint/base.json"],
   "ignorePatterns": [
     "**/node_modules/**",
-    "bench/web/lezer.min.js",
+    "**/*.min.js",
+    "**/*.min.mjs",
+    "**/*.min.cjs",
     "grammar/src/tree_sitter/**",
     "grammar/math/src/tree_sitter/**",
     "target/**",
