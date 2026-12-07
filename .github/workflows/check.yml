@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_attempt == '1' && (github.event.pull_request.number || github.ref) || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.event.pull_request.number || format('{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 permissions:
@@ -127,7 +127,7 @@ jobs:
           name: standards-report
           path: ${{ runner.temp }}/standards-report/
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 30
           overwrite: true
   node24-runtime:
     runs-on: ubuntu-24.04
@@ -147,6 +147,7 @@ jobs:
   report:
     needs: [check, node24-runtime]
     if: always()
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -164,6 +165,7 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - name: Download CI report records
+        id: download-records
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
@@ -175,6 +177,7 @@ jobs:
         env:
           CHECK_RESULT: ${{ needs.check.result }}
           NODE24_RESULT: ${{ needs.node24-runtime.result }}
+          DOWNLOAD_OUTCOME: ${{ steps.download-records.outcome }}
           IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
           STANDARDS_REPORT_DIR: ${{ runner.temp }}/standards-report
@@ -185,6 +188,33 @@ jobs:
             exit 0
           fi
           mkdir -p "$STANDARDS_REPORT_DIR"
+          shopt -s nullglob
+          check_records=("$STANDARDS_REPORT_DIR"/*.json)
+          shopt -u nullglob
+          if [ "$DOWNLOAD_OUTCOME" != "success" ] || [ "${#check_records[@]}" -eq 0 ]; then
+            if [ "$DOWNLOAD_OUTCOME" != "success" ]; then
+              echo "::warning::standards-report artifact download was $DOWNLOAD_OUTCOME; publishing partial report."
+            fi
+            if [ "$CHECK_RESULT" = "success" ]; then
+              node_modules/.bin/standards report record \
+                --gate check \
+                --status pass \
+                --summary "check job passed (partial report: gate records unavailable)" \
+                --exit-code 0 || echo "::warning::standards report record failed for check"
+            elif [ "$CHECK_RESULT" = "failure" ]; then
+              node_modules/.bin/standards report record \
+                --gate check \
+                --status failed \
+                --summary "check job failed (partial report: gate records unavailable)" \
+                --exit-code 1 || echo "::warning::standards report record failed for check"
+            elif [ "$CHECK_RESULT" != "cancelled" ]; then
+              node_modules/.bin/standards report record \
+                --gate check \
+                --status failed \
+                --summary "check job $CHECK_RESULT (partial report: gate records unavailable)" \
+                --exit-code 1 || echo "::warning::standards report record failed for check"
+            fi
+          fi
           if [ "$NODE24_RESULT" = "success" ]; then
             node_modules/.bin/standards report record \
               --gate node24-runtime \
