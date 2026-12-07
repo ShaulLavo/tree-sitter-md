@@ -44,6 +44,10 @@ jobs:
         run: bun run check:unused
       - name: Check copy-paste duplication
         run: bun run check:duplicates
+      - name: Check lint suppressions
+        run: node_modules/.bin/standards suppressions
+      - name: Check GitHub workflows
+        run: node_modules/.bin/standards actionlint
       - name: Code quality
         id: codequality
         continue-on-error: true
