@@ -14,9 +14,15 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    outputs:
+      attempt: ${{ steps.attempt.outputs.attempt }}
     permissions:
       contents: read
     steps:
+      - name: Record job attempt
+        id: attempt
+        shell: bash
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -131,7 +137,13 @@ jobs:
           overwrite: true
   node24-runtime:
     runs-on: ubuntu-24.04
+    outputs:
+      attempt: ${{ steps.attempt.outputs.attempt }}
     steps:
+      - name: Record job attempt
+        id: attempt
+        shell: bash
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -177,7 +189,9 @@ jobs:
         shell: bash
         env:
           CHECK_RESULT: ${{ needs.check.result }}
+          CHECK_ATTEMPT: ${{ needs.check.outputs.attempt }}
           NODE24_RESULT: ${{ needs.node24-runtime.result }}
+          NODE24_ATTEMPT: ${{ needs.node24-runtime.outputs.attempt }}
           DOWNLOAD_OUTCOME: ${{ steps.download-records.outcome }}
           IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -191,6 +205,28 @@ jobs:
             exit 0
           fi
           mkdir -p "$STANDARDS_REPORT_DIR"
+          record_job_gate() {
+            local gate="$1"
+            local status="$2"
+            local summary="$3"
+            local exit_code="$4"
+            local producer_job="$5"
+            local producer_attempt="$6"
+            local rec_args=(
+              report record
+              --gate "$gate"
+              --status "$status"
+              --summary "$summary"
+              --exit-code "$exit_code"
+              --producer-job "$producer_job"
+            )
+            if [ -n "$producer_attempt" ]; then
+              rec_args+=(--producer-attempt "$producer_attempt")
+            fi
+            # Unset GITHUB_JOB/GITHUB_RUN_ATTEMPT so fallback records never inherit the publisher's job/attempt.
+            env -u GITHUB_JOB -u GITHUB_RUN_ATTEMPT \
+              node_modules/.bin/standards "${rec_args[@]}" || echo "::warning::standards report record failed for $gate"
+          }
           shopt -s nullglob
           check_records=("$STANDARDS_REPORT_DIR"/*.json)
           shopt -u nullglob
@@ -199,43 +235,19 @@ jobs:
               echo "::warning::standards-report artifact download was $DOWNLOAD_OUTCOME; publishing partial report."
             fi
             if [ "$CHECK_RESULT" = "success" ]; then
-              node_modules/.bin/standards report record \
-                --gate check \
-                --status pass \
-                --summary "check job passed (partial report: gate records unavailable)" \
-                --exit-code 0 || echo "::warning::standards report record failed for check"
+              record_job_gate check pass "check job passed (partial report: gate records unavailable)" 0 check "$CHECK_ATTEMPT"
             elif [ "$CHECK_RESULT" = "failure" ]; then
-              node_modules/.bin/standards report record \
-                --gate check \
-                --status failed \
-                --summary "check job failed (partial report: gate records unavailable)" \
-                --exit-code 1 || echo "::warning::standards report record failed for check"
+              record_job_gate check failed "check job failed (partial report: gate records unavailable)" 1 check "$CHECK_ATTEMPT"
             elif [ "$CHECK_RESULT" != "cancelled" ]; then
-              node_modules/.bin/standards report record \
-                --gate check \
-                --status failed \
-                --summary "check job $CHECK_RESULT (partial report: gate records unavailable)" \
-                --exit-code 1 || echo "::warning::standards report record failed for check"
+              record_job_gate check failed "check job $CHECK_RESULT (partial report: gate records unavailable)" 1 check "$CHECK_ATTEMPT"
             fi
           fi
           if [ "$NODE24_RESULT" = "success" ]; then
-            node_modules/.bin/standards report record \
-              --gate node24-runtime \
-              --status pass \
-              --summary "Node 24 parser, resolver, and memory growth passed" \
-              --exit-code 0 || echo "::warning::standards report record failed for node24-runtime"
+            record_job_gate node24-runtime pass "Node 24 parser, resolver, and memory growth passed" 0 node24-runtime "$NODE24_ATTEMPT"
           elif [ "$NODE24_RESULT" = "failure" ]; then
-            node_modules/.bin/standards report record \
-              --gate node24-runtime \
-              --status failed \
-              --summary "node24-runtime job failed" \
-              --exit-code 1 || echo "::warning::standards report record failed for node24-runtime"
+            record_job_gate node24-runtime failed "node24-runtime job failed" 1 node24-runtime "$NODE24_ATTEMPT"
           elif [ "$NODE24_RESULT" != "cancelled" ]; then
-            node_modules/.bin/standards report record \
-              --gate node24-runtime \
-              --status failed \
-              --summary "node24-runtime job $NODE24_RESULT" \
-              --exit-code 1 || echo "::warning::standards report record failed for node24-runtime"
+            record_job_gate node24-runtime failed "node24-runtime job $NODE24_RESULT" 1 node24-runtime "$NODE24_ATTEMPT"
           fi
           if [ "$CHECK_RESULT" = "failure" ] || [ "$NODE24_RESULT" = "failure" ]; then
             JOB_STATUS="failure"
