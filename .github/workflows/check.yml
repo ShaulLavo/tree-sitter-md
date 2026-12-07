@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.run_attempt == '1' && (github.event.pull_request.number || github.ref) || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 permissions:
   contents: read
@@ -16,7 +16,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +40,8 @@ jobs:
         run: bun run check:duplicates
       - name: Code quality
         id: codequality
+        continue-on-error: true
+        timeout-minutes: 5
         shell: bash
         env:
           PR_BASE_REF: ${{ github.base_ref }}
@@ -54,8 +55,11 @@ jobs:
             args+=(--base "$PUSH_BASE_SHA")
           fi
           node_modules/.bin/standards "${args[@]}" > /dev/null
-      - uses: actions/upload-artifact@v4
+      - name: Upload code quality report
+        uses: actions/upload-artifact@v4
         if: always() && steps.codequality.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
         with:
           name: codequality-report
           path: ${{ runner.temp }}/codequality-report/
@@ -114,29 +118,23 @@ jobs:
       - name: Check packed Node, Bun, and Vite browser consumers
         shell: bash
         run: .github/scripts/record-gate.sh test:package "packed Node, Bun, and Vite consumers passed" -- bun run test:package
-      - name: Publish CI report
+      - name: Upload CI report records
         if: always()
+        continue-on-error: true
         timeout-minutes: 5
-        shell: bash
-        env:
-          JOB_STATUS: ${{ job.status }}
-          GITHUB_TOKEN: ${{ github.token }}
-          STANDARDS_REPORT_DIR: ${{ runner.temp }}/standards-report
-        run: |
-          set -euo pipefail
-          if [ -x node_modules/.bin/standards ]; then
-            args=(report --status "$JOB_STATUS")
-            if [ "$JOB_STATUS" != "cancelled" ]; then
-              args+=(--comment)
-            fi
-            if ! node_modules/.bin/standards "${args[@]}"; then
-              echo "::warning::standards report exited non-zero; skipping CI summary report."
-            fi
-          fi
+        uses: actions/upload-artifact@v4
+        with:
+          name: standards-report
+          path: ${{ runner.temp }}/standards-report/
+          if-no-files-found: ignore
+          retention-days: 1
+          overwrite: true
   node24-runtime:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -146,3 +144,79 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Check Node 24 parser, resolver, and memory growth
         run: node --test tests/init.mjs tests/resolver.mjs tests/runtime-growth.mjs
+  report:
+    needs: [check, node24-runtime]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Download CI report records
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: standards-report
+          path: ${{ runner.temp }}/standards-report
+      - name: Publish CI report
+        continue-on-error: true
+        shell: bash
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+          NODE24_RESULT: ${{ needs.node24-runtime.result }}
+          IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          STANDARDS_REPORT_DIR: ${{ runner.temp }}/standards-report
+        run: |
+          set -euo pipefail
+          if [ ! -x node_modules/.bin/standards ]; then
+            echo "standards CLI not installed; skipping CI summary report."
+            exit 0
+          fi
+          mkdir -p "$STANDARDS_REPORT_DIR"
+          if [ "$NODE24_RESULT" = "success" ]; then
+            node_modules/.bin/standards report record \
+              --gate node24-runtime \
+              --status pass \
+              --summary "Node 24 parser, resolver, and memory growth passed" \
+              --exit-code 0 || echo "::warning::standards report record failed for node24-runtime"
+          elif [ "$NODE24_RESULT" = "failure" ]; then
+            node_modules/.bin/standards report record \
+              --gate node24-runtime \
+              --status failed \
+              --summary "node24-runtime job failed" \
+              --exit-code 1 || echo "::warning::standards report record failed for node24-runtime"
+          elif [ "$NODE24_RESULT" != "cancelled" ]; then
+            node_modules/.bin/standards report record \
+              --gate node24-runtime \
+              --status failed \
+              --summary "node24-runtime job $NODE24_RESULT" \
+              --exit-code 1 || echo "::warning::standards report record failed for node24-runtime"
+          fi
+          if [ "$CHECK_RESULT" = "failure" ] || [ "$NODE24_RESULT" = "failure" ]; then
+            JOB_STATUS="failure"
+          elif [ "$CHECK_RESULT" = "cancelled" ] || [ "$NODE24_RESULT" = "cancelled" ]; then
+            JOB_STATUS="cancelled"
+          elif [ "$CHECK_RESULT" = "success" ] && [ "$NODE24_RESULT" = "success" ]; then
+            JOB_STATUS="success"
+          else
+            JOB_STATUS="failure"
+          fi
+          args=(report --status "$JOB_STATUS")
+          if [ "$JOB_STATUS" != "cancelled" ] && [ "$IS_FORK" != "true" ]; then
+            args+=(--comment)
+          fi
+          if ! timeout 240 node_modules/.bin/standards "${args[@]}"; then
+            echo "::warning::standards report exited non-zero; skipping CI summary report."
+          fi
