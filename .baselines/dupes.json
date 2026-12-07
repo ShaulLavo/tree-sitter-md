@@ -1,0 +1,9 @@
+{
+  "entries": [
+    {
+      "key": "945eff40868dd52e",
+      "allowance": 1,
+      "reason": "Inherited upstream tree-sitter-markdown scanner: PLUS_METADATA and MINUS_METADATA frontmatter delimiters share the same trailing-whitespace and newline scan."
+    }
+  ]
+}
