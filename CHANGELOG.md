@@ -10,6 +10,10 @@ git log --reverse -G'"version"' --format='%h %ad %s' --date=short -- package.jso
 
 - CI workflow: updated pinned runtime versions (#46).
 
+## 0.1.33 (2026-12-31)
+
+- Load grammar and resolver files in Node when callers pass a file URL string from `import.meta.resolve()`.
+
 ## 0.1.32 (2026-10-22)
 
 - Fix URL hosts that end in a dot, and empty nested lists after a closed container (#45).

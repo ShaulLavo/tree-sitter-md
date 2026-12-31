@@ -42,3 +42,18 @@ test('a failed resolver load can be retried with the requested bytes', async () 
   assert.ok(doc.decorations(0, 8).includes(Kind.Strong))
   doc.dispose()
 })
+
+test('init accepts file URL strings from import.meta.resolve', async () => {
+  const isolated = await import('../js/index.js?file-urls')
+  await isolated.init({
+    grammar: import.meta.resolve('tree-sitter-md/tree-sitter-markdown.wasm'),
+    resolver: import.meta.resolve('tree-sitter-md/tree-sitter-md.wasm'),
+  })
+  const doc = new isolated.MarkdownDocument()
+  try {
+    doc.setText('**bold**')
+    assert.ok(doc.decorations(0, 8).includes(Kind.Strong))
+  } finally {
+    doc.dispose()
+  }
+})
