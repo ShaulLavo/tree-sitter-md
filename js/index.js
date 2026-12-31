@@ -24,7 +24,7 @@ async function bytes(pending, fallback) {
   const url = source ?? new URL(fallback, import.meta.url)
   if (String(url).startsWith('file:')) {
     const { readFile } = await import('node:fs/promises')
-    return readFile(url)
+    return readFile(new URL(url))
   }
   return new Uint8Array(await (await fetch(url)).arrayBuffer())
 }
